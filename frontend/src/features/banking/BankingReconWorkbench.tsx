@@ -12,15 +12,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CheckCircle2,
-  Clock,
-  EyeOff,
+  ChevronRight,
   Landmark,
-  Link2,
-  PlusCircle,
   RefreshCw,
   Search,
-  Sparkles,
   Upload,
   Wand2,
 } from 'lucide-react'
@@ -41,7 +36,7 @@ import {
   useBankAccounts,
   useStatementLines,
 } from '../../hooks/useBanking'
-import { Badge } from '../../components/ui/Badge'
+import { Badge, StatusIndicator } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import type { LedgerColumnMeta } from '../../components/ui/DataTable'
@@ -85,10 +80,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 function renderStatusBadge(line: BankStatementLineDTO) {
   if (line.status === 'RECONCILED') {
     return (
-      <Badge
-        variant="success"
-        icon={<CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
-      >
+      <Badge variant="success" icon={false}>
         Reconciled
       </Badge>
     )
@@ -98,10 +90,7 @@ function renderStatusBadge(line: BankStatementLineDTO) {
       <span
         title={`Matched ${formatCurrency(line.allocated_amount)} · Pending ${formatCurrency(line.remaining_amount)}`}
       >
-        <Badge
-          variant="warning"
-          icon={<Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
-        >
+        <Badge variant="warning" icon={false}>
           Partial
         </Badge>
       </span>
@@ -109,39 +98,29 @@ function renderStatusBadge(line: BankStatementLineDTO) {
   }
   if (line.status === 'IGNORED') {
     return (
-      <Badge
-        variant="neutral"
-        icon={<EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
-      >
+      <Badge variant="neutral" icon={false}>
         Ignored
       </Badge>
     )
   }
   if (line.best_suggestion_score === 100) {
     return (
-      <Badge
-        variant="success"
-        icon={<Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
-      >
-        100% Match
-      </Badge>
+      <span title="100% deterministic match ready">
+        <Badge variant="success" icon={false}>
+          Exact
+        </Badge>
+      </span>
     )
   }
   if (line.best_suggestion_score !== null && line.best_suggestion_score >= 60) {
     return (
-      <Badge
-        variant="warning"
-        icon={<Link2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
-      >
+      <Badge variant="warning" icon={false}>
         Suggested
       </Badge>
     )
   }
   return (
-    <Badge
-      variant="neutral"
-      icon={<PlusCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
-    >
+    <Badge variant="neutral" icon={false}>
       New
     </Badge>
   )
@@ -201,7 +180,7 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'txn_date',
         header: 'Date',
-        meta: { align: 'left', mono: true, width: '108px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, width: '104px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[12.5px] text-muted-text">
             {formatDisplayDate(row.original.txn_date)}
@@ -211,7 +190,7 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'narration',
         header: 'Narration & Ref',
-        meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '320px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const ln = row.original
           return (
@@ -223,10 +202,22 @@ export function BankingReconWorkbench({
                 {ln.narration}
               </p>
               {ln.payment_mode || ln.extracted_ref ? (
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 code-mono text-[10.5px] font-medium text-muted-text">
-                    {[ln.payment_mode, ln.extracted_ref].filter(Boolean).join(' · ')}
-                  </span>
+                <div className="mt-1 flex items-center gap-1.5 min-w-0 truncate">
+                  {ln.payment_mode ? (
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
+                      {ln.payment_mode}
+                    </span>
+                  ) : null}
+                  {ln.payment_mode && ln.extracted_ref ? (
+                    <span className="text-[11px] text-disabled-text" aria-hidden="true">
+                      ·
+                    </span>
+                  ) : null}
+                  {ln.extracted_ref ? (
+                    <span className="truncate code-mono text-[11px] text-muted-text">
+                      {ln.extracted_ref}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -236,7 +227,7 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'withdrawal',
         header: 'Withdrawal (₹)',
-        meta: { align: 'right', mono: true, width: '124px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, width: '112px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const w = formatBookAmountCell(row.original.withdrawal)
           return (
@@ -258,7 +249,7 @@ export function BankingReconWorkbench({
         meta: {
           align: 'right',
           mono: true,
-          width: '124px',
+          width: '112px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
@@ -278,11 +269,10 @@ export function BankingReconWorkbench({
       },
       {
         accessorKey: 'status',
-        header: 'Status / Match',
+        header: 'Status',
         meta: {
           align: 'center',
-          width: '132px',
-          dividerLeft: true,
+          width: '96px',
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderStatusBadge(row.original),
       },
@@ -452,81 +442,99 @@ export function BankingReconWorkbench({
   ]
 
   return (
-    <div className="space-y-4 md:space-y-5">
-      {/* Page Title */}
-      <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
+    <div className="space-y-4 md:space-y-5 pb-24 lg:pb-0">
+      {/* Page Title & Primary Workspace Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <p className="type-xs uppercase text-muted-text">
             Phase 3 · Indian Bank Feed &amp; Reconciliation
           </p>
           <h1 className="mt-1 type-h1">Banking &amp; BRS Workbench</h1>
         </div>
-      </div>
 
-      {/* Top Sticky BRS Summary & Action Bar */}
-      <section
-        aria-label="Bank Reconciliation Summary Bar"
-        className="rounded-md border border-border-subtle bg-surface p-4 lg:sticky lg:top-[64px] lg:z-[var(--z-sticky)] print:hidden"
-      >
-        <div className="flex flex-col gap-3.5 xl:flex-row xl:items-center xl:justify-between">
-          {/* Left Group: Bank Account Selector & View Switcher */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="min-w-0">
-              <select
-                aria-label="Select bank account"
-                value={String(activeAccount.id)}
-                onChange={(e) => {
-                  setSelectedAccountId(Number(e.target.value))
-                  setSelectedLineId(null)
-                }}
-                className="h-[var(--control-h)] max-w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] font-medium text-primary-text"
-              >
-                {accounts.map((acct) => (
-                  <option key={acct.id} value={String(acct.id)}>
-                    {acct.bank_name} · {acct.account_number_masked}
-                    {acct.ifsc_or_routing_code ? ` (${acct.ifsc_or_routing_code})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div
-              role="group"
-              aria-label="Banking Workspace Mode"
-              className="inline-flex items-center gap-0.5 rounded-md border border-border-input bg-muted p-[3px]"
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          <div
+            role="group"
+            aria-label="Banking Workspace Mode"
+            className="grid w-full grid-cols-2 items-center gap-1 rounded-md border border-border-input bg-canvas p-1 sm:inline-flex sm:w-auto"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'recon'}
+              onClick={() => onChangeViewMode('recon')}
+              className={cn(
+                'min-h-[44px] md:min-h-[32px] rounded-sm border px-3 text-[12.5px] cursor-pointer transition-colors duration-[var(--dur-fast)]',
+                viewMode === 'recon'
+                  ? 'bg-surface dark:bg-raised border-border-subtle dark:border-border-strong font-semibold text-primary-text shadow-sm'
+                  : 'border-transparent font-medium text-muted-text hover:text-primary-text',
+              )}
             >
-              <button
-                type="button"
-                aria-pressed={viewMode === 'recon'}
-                onClick={() => onChangeViewMode('recon')}
-                className={cn(
-                  'h-8 rounded-sm px-3 text-[12.5px] cursor-pointer transition-colors duration-[var(--dur-fast)]',
-                  viewMode === 'recon'
-                    ? 'bg-surface font-semibold text-primary-text shadow-sm'
-                    : 'font-medium text-muted-text hover:text-primary-text',
-                )}
-              >
-                Reconciliation
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'brs'}
-                onClick={() => onChangeViewMode('brs')}
-                className={cn(
-                  'h-8 rounded-sm px-3 text-[12.5px] cursor-pointer transition-colors duration-[var(--dur-fast)]',
-                  viewMode === 'brs'
-                    ? 'bg-surface font-semibold text-primary-text shadow-sm'
-                    : 'font-medium text-muted-text hover:text-primary-text',
-                )}
-              >
-                BRS Report
-              </button>
-            </div>
+              Reconciliation
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'brs'}
+              onClick={() => onChangeViewMode('brs')}
+              className={cn(
+                'min-h-[44px] md:min-h-[32px] rounded-sm border px-3 text-[12.5px] cursor-pointer transition-colors duration-[var(--dur-fast)]',
+                viewMode === 'brs'
+                  ? 'bg-surface dark:bg-raised border-border-subtle dark:border-border-strong font-semibold text-primary-text shadow-sm'
+                  : 'border-transparent font-medium text-muted-text hover:text-primary-text',
+              )}
+            >
+              BRS Report
+            </button>
           </div>
 
-          {/* Center Metric Strip */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-5 gap-y-2 border-y border-border-subtle py-2.5 xl:border-y-0 xl:py-0">
-            <div>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+            <Button
+              variant="secondary"
+              className="w-full justify-center sm:w-auto"
+              loading={autoReconcile.isPending}
+              leftIcon={<Wand2 className="h-4 w-4" strokeWidth={1.75} />}
+              onClick={handleAutoReconcile}
+            >
+              Auto-Reconcile
+            </Button>
+            <Button
+              variant="primary"
+              className="w-full justify-center sm:w-auto"
+              leftIcon={<Upload className="h-4 w-4" strokeWidth={1.75} />}
+              onClick={() => onSetUploadModalOpen(true)}
+            >
+              Upload Bank CSV
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Single-Row Sticky BRS Summary Bar */}
+      <section
+        aria-label="Bank Reconciliation Summary Bar"
+        className="rounded-md border border-border-subtle bg-surface p-3.5 md:p-4 lg:sticky lg:top-14 lg:z-[15] print:hidden"
+      >
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 lg:shrink-0">
+            <select
+              aria-label="Select bank account"
+              value={String(activeAccount.id)}
+              onChange={(e) => {
+                setSelectedAccountId(Number(e.target.value))
+                setSelectedLineId(null)
+              }}
+              className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] font-medium text-primary-text lg:w-auto lg:min-w-[240px] lg:max-w-[300px]"
+            >
+              {accounts.map((acct) => (
+                <option key={acct.id} value={String(acct.id)}>
+                  {acct.bank_name} · {acct.account_number_masked}
+                  {acct.ifsc_or_routing_code ? ` (${acct.ifsc_or_routing_code})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-0 lg:divide-x lg:divide-border-subtle border-t border-border-subtle pt-3 lg:border-t-0 lg:pt-0 lg:flex-1">
+            <div className="min-w-0 lg:px-4 first:lg:pl-0">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                 Book Balance
               </span>
@@ -538,7 +546,7 @@ export function BankingReconWorkbench({
               </span>
             </div>
 
-            <div className="sm:border-l sm:border-border-subtle sm:pl-5">
+            <div className="min-w-0 lg:px-4">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                 Statement Balance
               </span>
@@ -549,65 +557,45 @@ export function BankingReconWorkbench({
               </span>
             </div>
 
-            <div className="sm:border-l sm:border-border-subtle sm:pl-5">
+            <div className="min-w-0 lg:px-4">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                 Unreconciled
               </span>
-              <Badge
+              <StatusIndicator
                 variant={activeAccount.unreconciled_count > 0 ? 'warning' : 'success'}
-                icon={
-                  activeAccount.unreconciled_count > 0 ? (
-                    <Clock className="h-3 w-3" strokeWidth={1.75} />
-                  ) : (
-                    <CheckCircle2 className="h-3 w-3" strokeWidth={2} />
-                  )
-                }
+                className="num-tabular text-[14px] font-semibold"
               >
                 {activeAccount.unreconciled_count} Pending
-              </Badge>
+              </StatusIndicator>
             </div>
 
-            <div className="sm:border-l sm:border-border-subtle sm:pl-5">
+            <div className="min-w-0 lg:px-4 last:lg:pr-0">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                 BRS Variance
               </span>
               {varianceScaled === null ? (
-                <Badge variant="neutral">Awaiting CSV</Badge>
+                <StatusIndicator
+                  variant="neutral"
+                  className="num-tabular text-[14px] font-semibold"
+                >
+                  Awaiting CSV
+                </StatusIndicator>
               ) : varianceScaled === 0n ? (
-                <Badge
+                <StatusIndicator
                   variant="success"
-                  icon={<CheckCircle2 className="h-3 w-3" strokeWidth={2} />}
+                  className="num-tabular text-[14px] font-semibold"
                 >
                   Matched ₹0.00
-                </Badge>
+                </StatusIndicator>
               ) : (
-                <Badge
+                <StatusIndicator
                   variant="warning"
-                  icon={<AlertTriangle className="h-3 w-3" strokeWidth={2} />}
+                  className="num-tabular text-[14px] font-semibold"
                 >
                   Variance {formatCurrency(activeAccount.reconciliation_variance ?? '0')}
-                </Badge>
+                </StatusIndicator>
               )}
             </div>
-          </div>
-
-          {/* Right Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              loading={autoReconcile.isPending}
-              leftIcon={<Wand2 className="h-4 w-4" strokeWidth={1.75} />}
-              onClick={handleAutoReconcile}
-            >
-              Auto-Reconcile
-            </Button>
-            <Button
-              variant="primary"
-              leftIcon={<Upload className="h-4 w-4" strokeWidth={1.75} />}
-              onClick={() => onSetUploadModalOpen(true)}
-            >
-              Upload Bank CSV
-            </Button>
           </div>
         </div>
       </section>
@@ -615,34 +603,46 @@ export function BankingReconWorkbench({
       {viewMode === 'brs' ? (
         <BrsReportView account={activeAccount} onNotify={onNotify} />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.38fr)_minmax(360px,1fr)] xl:grid-cols-[minmax(0,58fr)_440px] min-[1360px]:grid-cols-[minmax(640px,1fr)_440px] gap-4 xl:gap-5 items-start">
           {/* Left Pane: Bank Statement Lines Table */}
-          <div className="lg:col-span-7 min-w-0">
+          <div className="min-w-0">
             <Card padding="none">
               {/* Filter Pills + Search */}
               <div className="flex flex-col gap-3 border-b border-border-subtle px-4 py-3.5">
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  {filterTabs.map((tab) => {
-                    const active = statusFilter === tab.id
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setStatusFilter(tab.id)}
-                        className={cn(
-                          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-[12.5px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
-                          active
-                            ? 'border-accent bg-row-selected font-semibold text-primary-text'
-                            : 'border-border-subtle bg-surface text-muted-text hover:bg-muted hover:text-primary-text',
-                        )}
-                      >
-                        <span>{tab.label}</span>
-                        <span className="code-mono text-[11px] text-muted-text">
-                          {tab.count}
-                        </span>
-                      </button>
-                    )
-                  })}
+                <div className="relative">
+                  <div
+                    role="tablist"
+                    aria-label="Filter statement lines by status"
+                    className="flex flex-nowrap items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pr-6 pb-0.5"
+                  >
+                    {filterTabs.map((tab) => {
+                      const active = statusFilter === tab.id
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setStatusFilter(tab.id)}
+                          className={cn(
+                            'inline-flex h-11 md:h-8 shrink-0 snap-start items-center gap-1.5 rounded-sm border px-4 text-[12.5px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                            active
+                              ? 'border-accent bg-row-selected font-semibold text-primary-text'
+                              : 'border-border-input bg-surface text-muted-text hover:bg-muted hover:text-primary-text',
+                          )}
+                        >
+                          <span>{tab.label}</span>
+                          <span className="code-mono text-[11px] text-muted-text">
+                            {tab.count}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-[linear-gradient(to_right,transparent,var(--bg-surface))] md:hidden"
+                  />
                 </div>
 
                 <div className="relative">
@@ -655,7 +655,7 @@ export function BankingReconWorkbench({
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Search narration, UTR, RRN, or cheque number..."
+                    placeholder="Search narration, UTR, or cheque..."
                     aria-label="Search bank statement lines"
                     className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface pl-9 pr-3 text-[13.5px] text-primary-text placeholder:text-disabled-text"
                   />
@@ -725,27 +725,48 @@ export function BankingReconWorkbench({
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="code-mono text-[12px] text-muted-text">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="code-mono text-[12px] text-muted-text shrink-0">
                               {formatDisplayDate(ln.txn_date)}
                             </span>
-                            {ln.payment_mode ? (
-                              <span className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 code-mono text-[10.5px] font-medium text-muted-text">
-                                {ln.payment_mode}
+                            {ln.payment_mode || ln.extracted_ref ? (
+                              <span className="flex min-w-0 items-center gap-1 truncate">
+                                {ln.payment_mode ? (
+                                  <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
+                                    {ln.payment_mode}
+                                  </span>
+                                ) : null}
+                                {ln.payment_mode && ln.extracted_ref ? (
+                                  <span className="text-[11px] text-disabled-text" aria-hidden="true">
+                                    ·
+                                  </span>
+                                ) : null}
+                                {ln.extracted_ref ? (
+                                  <span className="truncate code-mono text-[11px] text-muted-text">
+                                    {ln.extracted_ref}
+                                  </span>
+                                ) : null}
                               </span>
                             ) : null}
                           </div>
-                          <span className="code-mono text-[14px] font-semibold text-primary-text">
+                          <span className="shrink-0 code-mono text-[14px] font-medium text-primary-text">
                             {isDep
-                              ? `+ ${formatCurrency(ln.deposit)}`
-                              : `− ${formatCurrency(ln.withdrawal)}`}
+                              ? `+${formatCurrency(ln.deposit)}`
+                              : `−${formatCurrency(ln.withdrawal)}`}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-primary-text">
                             {ln.narration}
                           </p>
-                          <div className="shrink-0">{renderStatusBadge(ln)}</div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {renderStatusBadge(ln)}
+                            <ChevronRight
+                              className="h-4 w-4 text-muted-text"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          </div>
                         </div>
                       </button>
                     )
@@ -758,7 +779,7 @@ export function BankingReconWorkbench({
                 <div className="table-scroll max-h-[620px]">
                   <table
                     aria-label="Bank Statement Lines"
-                    className="w-full min-w-[660px] table-fixed border-collapse text-left"
+                    className="w-full min-w-[744px] table-fixed border-collapse text-left"
                   >
                     <thead className="sticky top-0 z-[var(--z-sticky)] bg-table-header">
                       {table.getHeaderGroups().map((hg) => (
@@ -775,17 +796,23 @@ export function BankingReconWorkbench({
                               <th
                                 key={header.id}
                                 scope="col"
-                                style={meta?.width ? { width: meta.width } : undefined}
+                                style={{
+                                  ...(meta?.width ? { width: meta.width } : undefined),
+                                  ...(meta?.minWidth ? { minWidth: meta.minWidth } : undefined),
+                                }}
                                 onClick={
                                   canSort
                                     ? header.column.getToggleSortingHandler()
                                     : undefined
                                 }
                                 className={cn(
-                                  'px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text whitespace-nowrap select-none',
+                                  'group py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text whitespace-nowrap select-none',
+                                  meta?.align === 'right'
+                                    ? 'pl-2.5 pr-4 text-right'
+                                    : meta?.align === 'center'
+                                      ? 'px-2 text-center'
+                                      : 'px-3',
                                   canSort && 'cursor-pointer hover:text-primary-text',
-                                  meta?.align === 'right' && 'text-right pr-4',
-                                  meta?.align === 'center' && 'text-center',
                                   meta?.dividerLeft && 'border-l border-border-row',
                                 )}
                               >
@@ -799,12 +826,16 @@ export function BankingReconWorkbench({
                                   {canSort ? (
                                     activeSort ? (
                                       activeSort.desc ? (
-                                        <ArrowDown className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                                        <ArrowDown className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                                       ) : (
-                                        <ArrowUp className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                                        <ArrowUp className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                                       )
                                     ) : (
-                                      <ArrowUpDown className="h-3 w-3 opacity-40" strokeWidth={1.75} />
+                                      <ArrowUpDown
+                                        className="h-3 w-3 shrink-0 opacity-0 transition-opacity duration-[var(--dur-fast)] group-hover:opacity-70 group-focus-visible:opacity-70"
+                                        strokeWidth={1.75}
+                                        aria-hidden="true"
+                                      />
                                     )
                                   ) : null}
                                 </span>
@@ -818,9 +849,9 @@ export function BankingReconWorkbench({
                     <tbody>
                       {linesQuery.isLoading ? (
                         Array.from({ length: 6 }).map((_, idx) => (
-                          <tr key={`sk-${idx}`} className="h-[52px] border-b border-border-row">
+                          <tr key={`sk-${idx}`} className="min-h-[44px] border-b border-border-row">
                             {columns.map((_c, cIdx) => (
-                              <td key={`sk-${idx}-${cIdx}`} className="px-3 py-2.5">
+                              <td key={`sk-${idx}-${cIdx}`} className="px-3 py-3">
                                 <div className="h-3.5 w-full max-w-[140px] rounded-sm bg-muted animate-pulse" />
                               </td>
                             ))}
@@ -859,7 +890,7 @@ export function BankingReconWorkbench({
                                 }
                               }}
                               className={cn(
-                                'h-[52px] border-b border-border-row transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                                'min-h-[44px] border-b border-border-row transition-colors duration-[var(--dur-fast)] cursor-pointer',
                                 isSelected
                                   ? 'bg-row-selected shadow-[inset_2px_0_0_0_var(--accent-primary)]'
                                   : 'bg-surface hover:bg-row-hover',
@@ -873,9 +904,12 @@ export function BankingReconWorkbench({
                                   <td
                                     key={cell.id}
                                     className={cn(
-                                      'px-3 py-2 align-middle text-primary-text',
-                                      meta?.align === 'right' && 'text-right pr-4',
-                                      meta?.align === 'center' && 'text-center',
+                                      'py-3 align-middle text-primary-text',
+                                      meta?.align === 'right'
+                                        ? 'num-cell pl-2.5 pr-4 font-medium text-right'
+                                        : meta?.align === 'center'
+                                          ? 'px-2 text-center'
+                                          : 'px-3',
                                       meta?.mono && 'code-mono',
                                       meta?.dividerLeft && 'border-l border-border-row',
                                     )}
@@ -896,7 +930,7 @@ export function BankingReconWorkbench({
           </div>
 
           {/* Right Pane: Desktop Sticky Context Inspector */}
-          <aside className="hidden lg:block lg:col-span-5 lg:sticky lg:top-[160px] min-w-0">
+          <aside className="hidden lg:block lg:sticky lg:top-[136px] min-w-0">
             <ReconContextInspector
               account={activeAccount}
               selectedLine={selectedLine}

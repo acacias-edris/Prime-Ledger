@@ -316,7 +316,7 @@ function SplitAllocationForm({
                         disabled={!isChecked}
                         {...register(`rows.${idx}.amount`)}
                         className={cn(
-                          'h-8 w-full rounded-sm border bg-surface px-2.5 text-right code-mono text-[13px] text-primary-text disabled:bg-muted disabled:text-disabled-text',
+                          'h-8 w-full rounded-sm border bg-surface px-2.5 text-right code-mono text-[13px] font-medium text-primary-text disabled:bg-muted disabled:text-disabled-text',
                           rowErr || exceedsBook ? 'border-danger' : 'border-border-input',
                         )}
                       />
@@ -753,7 +753,7 @@ function QuickAddVoucherForm({
             <span>
               {watchedIncludeFee
                 ? 'Remove Bank Charge / Fee Line'
-                : '+ Add Bank Charge / Fee Line'}
+                : 'Add Bank Charge / Fee Line'}
             </span>
           </button>
           <span className="text-[11px] text-muted-text">For net-of-fee settlements</span>
@@ -991,17 +991,23 @@ export function ReconContextInspector({
     <div className="space-y-4">
       {/* Selected Line Header Card */}
       <Card padding="sm" className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="code-mono text-[12.5px] font-semibold text-muted-text">
                 {formatDisplayDate(selectedLine.txn_date)}
               </span>
-              <Badge variant={isDeposit ? 'accent' : 'neutral'} icon={false}>
-                {isDeposit ? 'Money In (Deposit)' : 'Money Out (Withdrawal)'}
-              </Badge>
+              {isDeposit ? (
+                <Badge variant="success" icon={false}>
+                  Money In (Deposit)
+                </Badge>
+              ) : (
+                <span className="inline-flex items-center rounded-sm border border-border-input bg-muted px-2 py-0.5 text-[11px] font-semibold leading-tight tracking-[0.03em] whitespace-nowrap text-primary-text">
+                  Money Out (Withdrawal)
+                </span>
+              )}
               {selectedLine.payment_mode ? (
-                <span className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 code-mono text-[11px] font-semibold text-muted-text">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                   {selectedLine.payment_mode}
                 </span>
               ) : null}
@@ -1014,6 +1020,7 @@ export function ReconContextInspector({
           <Button
             variant="ghost"
             size="sm"
+            className="shrink-0"
             disabled={!isIgnored && allocScaled > 0n}
             loading={toggleIgnore.isPending}
             title={
@@ -1046,13 +1053,16 @@ export function ReconContextInspector({
                 setCopiedRef(true)
                 window.setTimeout(() => setCopiedRef(false), 1500)
               }}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-border-subtle bg-muted px-2 py-0.5 code-mono text-[11.5px] font-semibold text-primary-text hover:border-border-strong cursor-pointer"
+              className="group inline-flex items-center gap-1.5 rounded-sm border border-border-subtle bg-muted px-2 py-0.5 code-mono text-[11.5px] font-semibold text-primary-text hover:border-border-strong cursor-pointer"
             >
               <span>{selectedLine.extracted_ref}</span>
               {copiedRef ? (
                 <Check className="h-3 w-3 text-success" strokeWidth={2} />
               ) : (
-                <Copy className="h-3 w-3 text-muted-text" strokeWidth={1.75} />
+                <Copy
+                  className="h-3 w-3 text-muted-text group-hover:text-primary-text transition-colors duration-[var(--dur-fast)]"
+                  strokeWidth={1.75}
+                />
               )}
             </button>
           </div>
@@ -1147,7 +1157,7 @@ export function ReconContextInspector({
           <div
             role="tablist"
             aria-label="Reconciliation actions"
-            className="grid grid-cols-3 gap-1 rounded-md border border-border-input bg-muted p-1"
+            className="grid grid-cols-3 gap-1 rounded-md border border-border-input bg-canvas p-1"
           >
             <button
               type="button"
@@ -1155,10 +1165,10 @@ export function ReconContextInspector({
               aria-selected={activeTab === 'suggested'}
               onClick={() => onChangeTab('suggested')}
               className={cn(
-                'flex h-9 items-center justify-center gap-1.5 rounded-sm px-2 text-[12.5px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                'flex h-9 items-center justify-center gap-1.5 rounded-sm border px-2 text-[12.5px] transition-colors duration-[var(--dur-fast)] cursor-pointer',
                 activeTab === 'suggested'
-                  ? 'bg-surface font-semibold text-primary-text shadow-sm'
-                  : 'text-muted-text hover:text-primary-text',
+                  ? 'bg-surface dark:bg-raised border-border-subtle dark:border-border-strong font-semibold text-primary-text shadow-sm'
+                  : 'border-transparent font-medium text-muted-text hover:text-primary-text',
               )}
             >
               <span className="truncate">Suggested</span>
@@ -1171,10 +1181,10 @@ export function ReconContextInspector({
               aria-selected={activeTab === 'split'}
               onClick={() => onChangeTab('split')}
               className={cn(
-                'flex h-9 items-center justify-center gap-1.5 rounded-sm px-2 text-[12.5px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                'flex h-9 items-center justify-center gap-1.5 rounded-sm border px-2 text-[12.5px] transition-colors duration-[var(--dur-fast)] cursor-pointer',
                 activeTab === 'split'
-                  ? 'bg-surface font-semibold text-primary-text shadow-sm'
-                  : 'text-muted-text hover:text-primary-text',
+                  ? 'bg-surface dark:bg-raised border-border-subtle dark:border-border-strong font-semibold text-primary-text shadow-sm'
+                  : 'border-transparent font-medium text-muted-text hover:text-primary-text',
               )}
             >
               <span className="truncate">Split</span>
@@ -1187,10 +1197,10 @@ export function ReconContextInspector({
               aria-selected={activeTab === 'quick_add'}
               onClick={() => onChangeTab('quick_add')}
               className={cn(
-                'flex h-9 items-center justify-center gap-1.5 rounded-sm px-2 text-[12.5px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                'flex h-9 items-center justify-center gap-1.5 rounded-sm border px-2 text-[12.5px] transition-colors duration-[var(--dur-fast)] cursor-pointer',
                 activeTab === 'quick_add'
-                  ? 'bg-surface font-semibold text-primary-text shadow-sm'
-                  : 'text-muted-text hover:text-primary-text',
+                  ? 'bg-surface dark:bg-raised border-border-subtle dark:border-border-strong font-semibold text-primary-text shadow-sm'
+                  : 'border-transparent font-medium text-muted-text hover:text-primary-text',
               )}
             >
               <span className="truncate">Quick-Add</span>

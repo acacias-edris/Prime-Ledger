@@ -22,7 +22,7 @@ export function Kbd({
         variant === 'default' &&
           'border border-border-subtle bg-muted text-muted-text',
         variant === 'on-accent' &&
-          'border border-[var(--kbd-on-primary-border)] bg-[var(--kbd-on-primary-bg)] text-[var(--kbd-on-primary-text)]',
+          'border border-current/35 bg-transparent text-accent-foreground',
         revealOnHover && 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100',
         className,
       )}

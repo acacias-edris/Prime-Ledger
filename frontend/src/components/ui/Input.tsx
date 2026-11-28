@@ -57,7 +57,7 @@ export function Input({
             'transition-[border-color,background-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]',
             'hover:border-border-strong disabled:cursor-not-allowed disabled:bg-muted disabled:text-disabled-text',
             error ? 'border-danger' : 'border-border-input',
-            numeric && 'tabular-mono text-right',
+            numeric && 'tabular-mono font-medium text-right',
             className,
           )}
           {...props}

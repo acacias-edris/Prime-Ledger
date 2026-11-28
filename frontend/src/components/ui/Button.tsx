@@ -18,13 +18,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-accent text-accent-foreground border border-transparent hover:bg-accent-hover active:brightness-95',
+    'bg-accent text-accent-foreground border border-transparent hover:bg-accent-hover active:brightness-95 disabled:bg-muted disabled:text-disabled-text disabled:border-border-input',
   secondary:
-    'bg-surface text-primary-text border border-border-input hover:bg-muted active:bg-row-hover',
+    'bg-surface text-primary-text border border-border-input hover:bg-muted active:bg-row-hover disabled:opacity-55',
   ghost:
-    'bg-transparent text-primary-text border border-transparent hover:bg-muted active:bg-row-hover',
+    'bg-transparent text-primary-text border border-transparent hover:bg-muted active:bg-row-hover disabled:opacity-55',
   danger:
-    'bg-danger-bg text-danger border border-[var(--status-danger-border)] hover:bg-danger hover:text-accent-foreground active:brightness-95',
+    'bg-danger-bg text-danger border border-[var(--status-danger-border)] hover:bg-danger hover:text-accent-foreground active:brightness-95 disabled:opacity-55',
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -56,7 +56,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={cn(
         'group inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap transition-[background-color,border-color,filter,opacity] duration-[var(--dur-fast)] ease-[var(--ease-out)] cursor-pointer select-none',
-        'disabled:cursor-not-allowed disabled:opacity-55',
+        'disabled:cursor-not-allowed',
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,
@@ -73,6 +73,11 @@ export function Button({
         <Kbd
           variant={variant === 'primary' ? 'on-accent' : 'default'}
           revealOnHover={revealShortcutOnHover}
+          className={
+            variant === 'primary' && isDisabled
+              ? 'bg-transparent border-current/35 text-disabled-text'
+              : undefined
+          }
         >
           {shortcut}
         </Kbd>

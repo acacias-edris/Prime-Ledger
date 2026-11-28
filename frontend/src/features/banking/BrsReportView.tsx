@@ -36,6 +36,38 @@ function getTodayIso(): string {
   return `${year}-${month}-${day}`
 }
 
+/**
+ * Aligns BRS tabular numeric figures vertically by decimal point:
+ * numbers sit in a right-aligned core span while any trailing `)`, `Dr`,
+ * or `Cr` occupies a fixed-width trailing slot (or invisible spacer).
+ */
+function renderAlignedAmount(formatted: string, suffix?: 'Dr' | 'Cr' | ')') {
+  let core = formatted
+  let resolvedSuffix = suffix
+
+  if (!resolvedSuffix && formatted.startsWith('(') && formatted.endsWith(')')) {
+    core = formatted.slice(0, -1)
+    resolvedSuffix = ')'
+  }
+
+  return (
+    <span className="inline-flex items-baseline justify-end">
+      <span>{core}</span>
+      <span
+        aria-hidden={resolvedSuffix ? undefined : true}
+        className={cn(
+          'inline-block w-[2.75ch] text-left',
+          resolvedSuffix === 'Dr' || resolvedSuffix === 'Cr'
+            ? 'pl-1 text-[11.5px] font-medium text-muted-text'
+            : '',
+        )}
+      >
+        {resolvedSuffix ?? ''}
+      </span>
+    </span>
+  )
+}
+
 export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
   const [asOfDate, setAsOfDate] = useState<string>(getTodayIso)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
@@ -50,8 +82,20 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
   const brsQuery = useBrsReport(account.id, asOfDate || undefined)
   const brs = brsQuery.data
 
+  const allExpanded = Object.values(expanded).every(Boolean)
+
   const toggleSection = (key: string) => {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const toggleAllSections = () => {
+    const next = !allExpanded
+    setExpanded({
+      uncleared_payments: next,
+      uncleared_deposits: next,
+      direct_credits: next,
+      direct_debits: next,
+    })
   }
 
   const handleDownloadCsv = async () => {
@@ -101,7 +145,12 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
           ) : null}
         </td>
         <td className="px-4 py-1.5 text-right code-mono text-primary-text">
-          {prefix === '−' ? `(${formatCurrency(item.amount, { showSymbol: false })})` : formatCurrency(item.amount, { showSymbol: false })}
+          {prefix === '−'
+            ? renderAlignedAmount(
+                `(${formatCurrency(item.amount, { showSymbol: false })}`,
+                ')',
+              )
+            : renderAlignedAmount(formatCurrency(item.amount, { showSymbol: false }))}
         </td>
       </tr>
     ))
@@ -141,7 +190,12 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
           </div>
         </td>
         <td className="px-4 py-1.5 text-right code-mono text-primary-text">
-          {prefix === '−' ? `(${formatCurrency(item.amount, { showSymbol: false })})` : formatCurrency(item.amount, { showSymbol: false })}
+          {prefix === '−'
+            ? renderAlignedAmount(
+                `(${formatCurrency(item.amount, { showSymbol: false })}`,
+                ')',
+              )
+            : renderAlignedAmount(formatCurrency(item.amount, { showSymbol: false }))}
         </td>
       </tr>
     ))
@@ -167,11 +221,14 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
             type="date"
             value={asOfDate}
             onChange={(e) => setAsOfDate(e.target.value)}
-            className="h-9 rounded-sm border border-border-input bg-surface px-2.5 code-mono text-[13px] text-primary-text"
+            className="h-[var(--control-h)] rounded-sm border border-border-input bg-surface px-2.5 code-mono text-[13px] text-primary-text"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" onClick={toggleAllSections}>
+            {allExpanded ? 'Collapse schedules' : 'Expand all'}
+          </Button>
           <Button
             variant="secondary"
             loading={downloading}
@@ -280,109 +337,127 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
                     Balance as per Books ({brs.ledger_name})
                   </td>
                   <td className="px-4 py-2.5 text-right code-mono font-bold text-primary-text">
-                    {formatCurrency(brs.books_balance, { showSymbol: false })}{' '}
-                    <span className="text-[11.5px] font-medium text-muted-text">
-                      {brs.books_balance_dr_cr === 'DR' ? 'Dr' : 'Cr'}
-                    </span>
+                    {renderAlignedAmount(
+                      formatCurrency(brs.books_balance, { showSymbol: false }),
+                      brs.books_balance_dr_cr === 'DR' ? 'Dr' : 'Cr',
+                    )}
                   </td>
                 </tr>
 
                 {/* 2. Add: Uncleared Payments */}
-                <tr
-                  onClick={() => toggleSection('uncleared_payments')}
-                  className="border-b border-border-row bg-surface hover:bg-row-hover cursor-pointer"
-                >
+                <tr className="border-b border-border-row bg-surface hover:bg-row-hover">
                   <td className="px-4 py-2.5 text-[12px] font-semibold text-muted-text">
-                    <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-expanded={expanded.uncleared_payments}
+                      onClick={() => toggleSection('uncleared_payments')}
+                      className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-muted-text hover:text-primary-text focus-visible:outline-2 focus-visible:outline-ring-focus cursor-pointer"
+                    >
                       {expanded.uncleared_payments ? (
                         <ChevronDown className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       ) : (
                         <ChevronRight className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       )}
                       <span>ADD (+)</span>
-                    </span>
+                    </button>
                   </td>
                   <td className="px-3 py-2.5 font-semibold text-primary-text">
                     Cheques / Payments Issued but Not Yet Cleared by Bank (
                     {brs.uncleared_payments.length})
                   </td>
                   <td className="subtotal-num-cell px-4 py-2.5 text-right code-mono font-semibold text-primary-text">
-                    {formatCurrency(brs.total_uncleared_payments, { showSymbol: false })}
+                    {renderAlignedAmount(
+                      formatCurrency(brs.total_uncleared_payments, { showSymbol: false }),
+                    )}
                   </td>
                 </tr>
                 {renderBookRows('uncleared_payments', brs.uncleared_payments, '+')}
 
                 {/* 3. Less: Uncleared Deposits */}
-                <tr
-                  onClick={() => toggleSection('uncleared_deposits')}
-                  className="border-b border-border-row bg-surface hover:bg-row-hover cursor-pointer"
-                >
+                <tr className="border-b border-border-row bg-surface hover:bg-row-hover">
                   <td className="px-4 py-2.5 text-[12px] font-semibold text-muted-text">
-                    <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-expanded={expanded.uncleared_deposits}
+                      onClick={() => toggleSection('uncleared_deposits')}
+                      className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-muted-text hover:text-primary-text focus-visible:outline-2 focus-visible:outline-ring-focus cursor-pointer"
+                    >
                       {expanded.uncleared_deposits ? (
                         <ChevronDown className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       ) : (
                         <ChevronRight className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       )}
                       <span>LESS (−)</span>
-                    </span>
+                    </button>
                   </td>
                   <td className="px-3 py-2.5 font-semibold text-primary-text">
                     Cheques / Receipts Deposited but Not Yet Credited by Bank (
                     {brs.uncleared_deposits.length})
                   </td>
                   <td className="subtotal-num-cell px-4 py-2.5 text-right code-mono font-semibold text-primary-text">
-                    ({formatCurrency(brs.total_uncleared_deposits, { showSymbol: false })})
+                    {renderAlignedAmount(
+                      `(${formatCurrency(brs.total_uncleared_deposits, { showSymbol: false })}`,
+                      ')',
+                    )}
                   </td>
                 </tr>
                 {renderBookRows('uncleared_deposits', brs.uncleared_deposits, '−')}
 
                 {/* 4. Add: Direct Bank Credits */}
-                <tr
-                  onClick={() => toggleSection('direct_credits')}
-                  className="border-b border-border-row bg-surface hover:bg-row-hover cursor-pointer"
-                >
+                <tr className="border-b border-border-row bg-surface hover:bg-row-hover">
                   <td className="px-4 py-2.5 text-[12px] font-semibold text-muted-text">
-                    <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-expanded={expanded.direct_credits}
+                      onClick={() => toggleSection('direct_credits')}
+                      className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-muted-text hover:text-primary-text focus-visible:outline-2 focus-visible:outline-ring-focus cursor-pointer"
+                    >
                       {expanded.direct_credits ? (
                         <ChevronDown className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       ) : (
                         <ChevronRight className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       )}
                       <span>ADD (+)</span>
-                    </span>
+                    </button>
                   </td>
                   <td className="px-3 py-2.5 font-semibold text-primary-text">
                     Direct Bank Credits Not Yet Recorded in Books (
                     {brs.direct_bank_credits.length})
                   </td>
                   <td className="subtotal-num-cell px-4 py-2.5 text-right code-mono font-semibold text-primary-text">
-                    {formatCurrency(brs.total_direct_bank_credits, { showSymbol: false })}
+                    {renderAlignedAmount(
+                      formatCurrency(brs.total_direct_bank_credits, { showSymbol: false }),
+                    )}
                   </td>
                 </tr>
                 {renderStmtRows('direct_credits', brs.direct_bank_credits, '+')}
 
                 {/* 5. Less: Direct Bank Debits */}
-                <tr
-                  onClick={() => toggleSection('direct_debits')}
-                  className="border-b border-border-row bg-surface hover:bg-row-hover cursor-pointer"
-                >
+                <tr className="border-b border-border-row bg-surface hover:bg-row-hover">
                   <td className="px-4 py-2.5 text-[12px] font-semibold text-muted-text">
-                    <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-expanded={expanded.direct_debits}
+                      onClick={() => toggleSection('direct_debits')}
+                      className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-muted-text hover:text-primary-text focus-visible:outline-2 focus-visible:outline-ring-focus cursor-pointer"
+                    >
                       {expanded.direct_debits ? (
                         <ChevronDown className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       ) : (
                         <ChevronRight className="h-4 w-4 print:hidden" strokeWidth={1.75} />
                       )}
                       <span>LESS (−)</span>
-                    </span>
+                    </button>
                   </td>
                   <td className="px-3 py-2.5 font-semibold text-primary-text">
                     Direct Bank Debits / Charges Not Yet Recorded in Books (
                     {brs.direct_bank_debits.length})
                   </td>
                   <td className="subtotal-num-cell px-4 py-2.5 text-right code-mono font-semibold text-primary-text">
-                    ({formatCurrency(brs.total_direct_bank_debits, { showSymbol: false })})
+                    {renderAlignedAmount(
+                      `(${formatCurrency(brs.total_direct_bank_debits, { showSymbol: false })}`,
+                      ')',
+                    )}
                   </td>
                 </tr>
                 {renderStmtRows('direct_debits', brs.direct_bank_debits, '−')}
@@ -396,10 +471,12 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
                     Computed Balance as per Bank Statement
                   </td>
                   <td className="subtotal-num-cell px-4 py-3 text-right code-mono text-[14px] font-bold text-primary-text">
-                    {formatCurrency(brs.computed_bank_balance, {
-                      showSymbol: false,
-                      negativeStyle: 'parens',
-                    })}
+                    {renderAlignedAmount(
+                      formatCurrency(brs.computed_bank_balance, {
+                        showSymbol: false,
+                        negativeStyle: 'parens',
+                      }),
+                    )}
                   </td>
                 </tr>
 
@@ -420,12 +497,14 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
                     ) : null}
                   </td>
                   <td className="px-4 py-2.5 text-right code-mono font-semibold text-primary-text">
-                    {brs.statement_closing_balance !== null
-                      ? formatCurrency(brs.statement_closing_balance, {
-                          showSymbol: false,
-                          negativeStyle: 'parens',
-                        })
-                      : '—'}
+                    {renderAlignedAmount(
+                      brs.statement_closing_balance !== null
+                        ? formatCurrency(brs.statement_closing_balance, {
+                            showSymbol: false,
+                            negativeStyle: 'parens',
+                          })
+                        : '—',
+                    )}
                   </td>
                 </tr>
               </tbody>
@@ -460,12 +539,14 @@ export function BrsReportView({ account, onNotify }: BrsReportViewProps) {
                     </div>
                   </td>
                   <td className="grand-total-num-cell px-4 py-3 text-right code-mono text-[14.5px] font-bold text-primary-text">
-                    {brs.reconciliation_variance !== null
-                      ? formatCurrency(brs.reconciliation_variance, {
-                          showSymbol: false,
-                          negativeStyle: 'parens',
-                        })
-                      : '—'}
+                    {renderAlignedAmount(
+                      brs.reconciliation_variance !== null
+                        ? formatCurrency(brs.reconciliation_variance, {
+                            showSymbol: false,
+                            negativeStyle: 'parens',
+                          })
+                        : '—',
+                    )}
                   </td>
                 </tr>
               </tfoot>
