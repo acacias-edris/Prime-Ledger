@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -43,11 +43,16 @@ from app.modules.inventory.schemas import (
     UnitOfMeasureRead,
 )
 from app.modules.ledger.exceptions import (
+    ConcurrencyConflictError,
     DuplicateResourceError,
     InvalidVoucherError,
     ResourceNotFoundError,
 )
-from app.modules.ledger.service import _acquire_company_write_lock, _get_company
+from app.modules.ledger.service import (
+    _acquire_company_write_lock,
+    _get_company,
+    _is_sqlite_busy,
+)
 
 
 def _serialize_item(item: InventoryItem) -> InventoryItemRead:
@@ -99,27 +104,39 @@ async def create_unit(
     company_id: int | None = None,
 ) -> UnitOfMeasureRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
-
-    uom = UnitOfMeasure(
-        company_id=company.id,
-        symbol=payload.symbol.strip(),
-        formal_name=payload.formal_name.strip(),
-        uqc_code=payload.uqc_code.strip().upper(),
-        decimal_places=payload.decimal_places,
-        is_active=True,
-    )
-    db.add(uom)
     try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        uom = UnitOfMeasure(
+            company_id=company.id,
+            symbol=payload.symbol.strip(),
+            formal_name=payload.formal_name.strip(),
+            uqc_code=payload.uqc_code.strip().upper(),
+            decimal_places=payload.decimal_places,
+            is_active=True,
+        )
+        db.add(uom)
+        await db.flush()
+        uom_pk = uom.id
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise DuplicateResourceError(
-            f"Unit of measure '{uom.symbol}' already exists for this company."
+            f"Unit of measure '{payload.symbol.strip()}' already exists for this company."
         ) from exc
-    await db.refresh(uom)
-    return UnitOfMeasureRead.model_validate(uom)
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Inventory is busy with another transaction; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+    reloaded = await db.get(UnitOfMeasure, uom_pk)
+    return UnitOfMeasureRead.model_validate(reloaded)
 
 
 async def list_godowns(
@@ -142,35 +159,47 @@ async def create_godown(
     company_id: int | None = None,
 ) -> GodownRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
-
-    if payload.is_default:
-        await db.execute(
-            update(Godown)
-            .where(Godown.company_id == company.id)
-            .values(is_default=False)
-        )
-
-    godown = Godown(
-        company_id=company.id,
-        code=payload.code.strip().upper(),
-        name=payload.name.strip(),
-        address=payload.address.strip() if payload.address else None,
-        state_code=payload.state_code.strip() if payload.state_code else None,
-        is_default=payload.is_default,
-        is_active=True,
-    )
-    db.add(godown)
     try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        if payload.is_default:
+            await db.execute(
+                update(Godown)
+                .where(Godown.company_id == company.id)
+                .values(is_default=False)
+            )
+
+        godown = Godown(
+            company_id=company.id,
+            code=payload.code.strip().upper(),
+            name=payload.name.strip(),
+            address=payload.address.strip() if payload.address else None,
+            state_code=payload.state_code.strip() if payload.state_code else None,
+            is_default=payload.is_default,
+            is_active=True,
+        )
+        db.add(godown)
+        await db.flush()
+        gd_pk = godown.id
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise DuplicateResourceError(
-            f"Godown code '{godown.code}' or name '{godown.name}' already exists."
+            f"Godown code '{payload.code.strip().upper()}' or name '{payload.name.strip()}' already exists."
         ) from exc
-    await db.refresh(godown)
-    return GodownRead.model_validate(godown)
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Inventory is busy with another transaction; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+    reloaded = await db.get(Godown, gd_pk)
+    return GodownRead.model_validate(reloaded)
 
 
 async def _validate_item_fks(
@@ -237,49 +266,61 @@ async def create_item(
     company_id: int | None = None,
 ) -> InventoryItemRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
-
-    await _validate_item_fks(
-        db,
-        company.id,
-        unit_id=payload.unit_id,
-        hsn_sac_id=payload.hsn_sac_id,
-        default_tax_slab_id=payload.default_tax_slab_id,
-        ledger_ids=[
-            payload.sales_ledger_id,
-            payload.purchase_ledger_id,
-            payload.cogs_ledger_id,
-            payload.inventory_ledger_id,
-        ],
-    )
-
-    item = InventoryItem(
-        company_id=company.id,
-        sku=payload.sku.strip().upper(),
-        name=payload.name.strip(),
-        item_type=payload.item_type.value,
-        valuation_method=payload.valuation_method.value,
-        unit_id=payload.unit_id,
-        hsn_sac_id=payload.hsn_sac_id,
-        default_tax_slab_id=payload.default_tax_slab_id,
-        sales_ledger_id=payload.sales_ledger_id,
-        purchase_ledger_id=payload.purchase_ledger_id,
-        cogs_ledger_id=payload.cogs_ledger_id,
-        inventory_ledger_id=payload.inventory_ledger_id,
-        standard_selling_price=payload.standard_selling_price,
-        standard_purchase_cost=payload.standard_purchase_cost,
-        reorder_level=payload.reorder_level,
-        is_active=True,
-    )
-    db.add(item)
     try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        await _validate_item_fks(
+            db,
+            company.id,
+            unit_id=payload.unit_id,
+            hsn_sac_id=payload.hsn_sac_id,
+            default_tax_slab_id=payload.default_tax_slab_id,
+            ledger_ids=[
+                payload.sales_ledger_id,
+                payload.purchase_ledger_id,
+                payload.cogs_ledger_id,
+                payload.inventory_ledger_id,
+            ],
+        )
+
+        item = InventoryItem(
+            company_id=company.id,
+            sku=payload.sku.strip().upper(),
+            name=payload.name.strip(),
+            item_type=payload.item_type.value,
+            valuation_method=payload.valuation_method.value,
+            unit_id=payload.unit_id,
+            hsn_sac_id=payload.hsn_sac_id,
+            default_tax_slab_id=payload.default_tax_slab_id,
+            sales_ledger_id=payload.sales_ledger_id,
+            purchase_ledger_id=payload.purchase_ledger_id,
+            cogs_ledger_id=payload.cogs_ledger_id,
+            inventory_ledger_id=payload.inventory_ledger_id,
+            standard_selling_price=payload.standard_selling_price,
+            standard_purchase_cost=payload.standard_purchase_cost,
+            reorder_level=payload.reorder_level,
+            is_active=True,
+        )
+        db.add(item)
+        await db.flush()
+        item_pk = item.id
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise DuplicateResourceError(
-            f"Inventory item with SKU '{item.sku}' already exists."
+            f"Inventory item with SKU '{payload.sku.strip().upper()}' already exists."
         ) from exc
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Inventory is busy with another transaction; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     stmt = (
         select(InventoryItem)
@@ -288,7 +329,7 @@ async def create_item(
             selectinload(InventoryItem.hsn_sac),
             selectinload(InventoryItem.default_tax_slab),
         )
-        .where(InventoryItem.id == item.id)
+        .where(InventoryItem.id == item_pk)
     )
     loaded = (await db.execute(stmt)).scalar_one()
     return _serialize_item(loaded)
@@ -302,48 +343,104 @@ async def update_item(
     company_id: int | None = None,
 ) -> InventoryItemRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
+    try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
 
-    stmt = (
-        select(InventoryItem)
-        .options(
-            selectinload(InventoryItem.unit),
-            selectinload(InventoryItem.hsn_sac),
-            selectinload(InventoryItem.default_tax_slab),
+        stmt = (
+            select(InventoryItem)
+            .options(
+                selectinload(InventoryItem.unit),
+                selectinload(InventoryItem.hsn_sac),
+                selectinload(InventoryItem.default_tax_slab),
+            )
+            .where(InventoryItem.id == item_id, InventoryItem.company_id == company.id)
         )
-        .where(InventoryItem.id == item_id, InventoryItem.company_id == company.id)
-    )
-    item = (await db.execute(stmt)).scalar_one_or_none()
-    if item is None:
-        raise ResourceNotFoundError(f"InventoryItem id={item_id} not found.")
+        item = (await db.execute(stmt)).scalar_one_or_none()
+        if item is None:
+            raise ResourceNotFoundError(f"InventoryItem id={item_id} not found.")
 
-    await _validate_item_fks(
-        db,
-        company.id,
-        unit_id=payload.unit_id,
-        hsn_sac_id=payload.hsn_sac_id,
-        default_tax_slab_id=payload.default_tax_slab_id,
-        ledger_ids=[
-            payload.sales_ledger_id,
-            payload.purchase_ledger_id,
-            payload.cogs_ledger_id,
-            payload.inventory_ledger_id,
-        ],
-    )
+        await _validate_item_fks(
+            db,
+            company.id,
+            unit_id=payload.unit_id,
+            hsn_sac_id=payload.hsn_sac_id,
+            default_tax_slab_id=payload.default_tax_slab_id,
+            ledger_ids=[
+                payload.sales_ledger_id,
+                payload.purchase_ledger_id,
+                payload.cogs_ledger_id,
+                payload.inventory_ledger_id,
+            ],
+        )
 
-    update_data = payload.model_dump(exclude_unset=True)
-    for key, val in update_data.items():
-        if key == "name" and val is not None:
-            setattr(item, key, val.strip())
-        elif key == "valuation_method" and val is not None:
-            setattr(item, key, val.value if isinstance(val, ValuationMethod) else str(val))
-        else:
-            setattr(item, key, val)
+        update_data = payload.model_dump(exclude_unset=True)
 
-    await db.commit()
-    await db.refresh(item, attribute_names=["unit", "hsn_sac", "default_tax_slab"])
-    return _serialize_item(item)
+        # D2: Lock valuation_method and inventory_ledger_id once stock movements exist.
+        immutable_after_movement = (
+            "valuation_method" in update_data
+            and update_data["valuation_method"] is not None
+            and (
+                update_data["valuation_method"].value
+                if isinstance(update_data["valuation_method"], ValuationMethod)
+                else str(update_data["valuation_method"])
+            )
+            != item.valuation_method
+        ) or (
+            "inventory_ledger_id" in update_data
+            and update_data["inventory_ledger_id"] != item.inventory_ledger_id
+        )
+        if immutable_after_movement:
+            has_mov = (
+                await db.execute(
+                    select(StockMovement.id)
+                    .where(
+                        StockMovement.company_id == company.id,
+                        StockMovement.item_id == item.id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if has_mov is not None:
+                raise InvalidVoucherError(
+                    f"Cannot change valuation_method or inventory_ledger_id for '{item.sku}' "
+                    "after stock movements have been posted."
+                )
+
+        for key, val in update_data.items():
+            if key == "name" and val is not None:
+                setattr(item, key, val.strip())
+            elif key == "valuation_method" and val is not None:
+                setattr(item, key, val.value if isinstance(val, ValuationMethod) else str(val))
+            else:
+                setattr(item, key, val)
+
+        item_pk = item.id
+        await db.commit()
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Inventory is busy with another transaction; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    reloaded = (
+        await db.execute(
+            select(InventoryItem)
+            .options(
+                selectinload(InventoryItem.unit),
+                selectinload(InventoryItem.hsn_sac),
+                selectinload(InventoryItem.default_tax_slab),
+            )
+            .where(InventoryItem.id == item_pk)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    return _serialize_item(reloaded)
 
 
 # ---------------------------------------------------------------------------
@@ -351,9 +448,9 @@ async def update_item(
 # ---------------------------------------------------------------------------
 
 
-async def _get_latest_running_state(
+async def _get_latest_running_position(
     db: AsyncSession, company_id: int, item_id: int, godown_id: int
-) -> tuple[Decimal, Decimal]:
+) -> tuple[Decimal, Decimal, Decimal]:
     stmt = (
         select(StockMovement)
         .where(
@@ -366,8 +463,73 @@ async def _get_latest_running_state(
     )
     last = (await db.execute(stmt)).scalar_one_or_none()
     if last is None:
-        return ZERO, ZERO
-    return quantize_money(last.running_qty), quantize_money(last.running_avg_cost)
+        return ZERO, ZERO, ZERO
+    qty = quantize_money(last.running_qty)
+    avg = quantize_money(last.running_avg_cost)
+    val = (
+        quantize_money(last.running_value)
+        if last.running_value is not None
+        else quantize_money(qty * avg)
+    )
+    return qty, avg, val
+
+
+async def _get_latest_running_state(
+    db: AsyncSession, company_id: int, item_id: int, godown_id: int
+) -> tuple[Decimal, Decimal]:
+    qty, avg, _val = await _get_latest_running_position(
+        db, company_id, item_id, godown_id
+    )
+    return qty, avg
+
+
+async def _assert_wac_not_backdated(
+    db: AsyncSession,
+    company_id: int,
+    item: InventoryItem,
+    godown_id: int,
+    movement_date: date,
+) -> None:
+    """Moving WAC is order-dependent; backdated postings would silently re-price history."""
+    if item.valuation_method == ValuationMethod.FIFO.value:
+        return
+    last_date = (
+        await db.execute(
+            select(func.max(StockMovement.movement_date)).where(
+                StockMovement.company_id == company_id,
+                StockMovement.item_id == item.id,
+                StockMovement.godown_id == godown_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if last_date is not None and movement_date < last_date:
+        raise InvalidVoucherError(
+            f"{item.sku}: WAC movement dated {movement_date.isoformat()} precedes "
+            f"last movement {last_date.isoformat()}; backdated WAC postings require a re-costing run."
+        )
+
+
+def _fifo_take_cost(avail: Decimal, take: Decimal, unit_cost: Decimal) -> Decimal:
+    """Telescoping cost: sum of partial takes equals value(qty_in) - value(remaining) exactly."""
+    return quantize_money(
+        quantize_money(avail * unit_cost) - quantize_money((avail - take) * unit_cost)
+    )
+
+
+def _spread_cost(
+    consumed: list[tuple[InventoryLot, Decimal]], total: Decimal, q_qty: Decimal
+) -> list[tuple[InventoryLot, Decimal, Decimal]]:
+    out: list[tuple[InventoryLot, Decimal, Decimal]] = []
+    running = ZERO
+    for idx, (lot, take) in enumerate(consumed):
+        cost = (
+            quantize_money(total - running)
+            if idx == len(consumed) - 1
+            else quantize_money(total * take / q_qty)
+        )
+        running = quantize_money(running + cost)
+        out.append((lot, take, cost))
+    return out
 
 
 async def receive_stock(
@@ -386,6 +548,7 @@ async def receive_stock(
     batch_ref: str | None = None,
     expiry_date: date | None = None,
     line_no: int = 1,
+    exact_total_cost: Decimal | None = None,
 ) -> tuple[InventoryLot | None, StockMovement | None]:
     """Creates a new FIFO/cost lot and appends an IN StockMovement inside the caller's txn."""
     if item.item_type != ItemType.GOODS.value:
@@ -397,6 +560,16 @@ async def receive_stock(
         raise InvalidVoucherError("Stock receipt quantity must be > 0.")
     if q_cost < ZERO:
         raise InvalidVoucherError("Stock receipt unit_cost cannot be negative.")
+
+    await _assert_wac_not_backdated(db, company_id, item, godown_id, received_date)
+
+    in_total_cost = (
+        quantize_money(exact_total_cost)
+        if exact_total_cost is not None
+        else quantize_money(q_qty * q_cost)
+    )
+    if in_total_cost < ZERO:
+        raise InvalidVoucherError("Stock receipt total_cost cannot be negative.")
 
     eff_batch = (
         batch_ref.strip()
@@ -419,19 +592,12 @@ async def receive_stock(
     )
     db.add(lot)
 
-    prev_qty, prev_avg = await _get_latest_running_state(
+    prev_qty, _prev_avg, prev_value = await _get_latest_running_position(
         db, company_id, item.id, godown_id
     )
-    in_total_cost = (q_qty * q_cost).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    prev_total_value = prev_qty * prev_avg
     new_qty = quantize_money(prev_qty + q_qty)
-    new_avg_cost = (
-        ((prev_total_value + in_total_cost) / new_qty).quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
-        if new_qty > ZERO
-        else ZERO
-    )
+    new_value = quantize_money(prev_value + in_total_cost)
+    new_avg_cost = quantize_money(new_value / new_qty) if new_qty > ZERO else ZERO
 
     movement = StockMovement(
         company_id=company_id,
@@ -448,6 +614,7 @@ async def receive_stock(
         total_cost=in_total_cost,
         running_qty=new_qty,
         running_avg_cost=new_avg_cost,
+        running_value=new_value,
     )
     db.add(movement)
     await db.flush()
@@ -467,11 +634,13 @@ async def issue_stock(
     invoice_line_id: int | None = None,
     voucher_id: int | None = None,
     preferred_source_invoice_id: int | None = None,
+    restrict_to_source_invoice: bool = False,
 ) -> tuple[StockMovement | None, Decimal]:
     """
-    Depletes open lots in FIFO order (or preferred source invoice first for Debit Notes),
-    computes exact FIFO or Moving Weighted Average COGS, and persists StockMovement +
-    FifoLotAllocation rows inside the caller's active transaction.
+    Depletes eligible open lots (received_date <= movement_date) in FIFO order
+    (or preferred source invoice first for Debit Notes), computes exact FIFO telescoping
+    or Moving Weighted Average COGS with exact residual depletion, and persists
+    StockMovement + FifoLotAllocation rows inside the caller's active transaction.
     """
     if item.item_type != ItemType.GOODS.value:
         return None, ZERO
@@ -479,6 +648,9 @@ async def issue_stock(
     q_qty = quantize_money(qty)
     if q_qty <= ZERO:
         raise InvalidVoucherError("Stock issue quantity must be > 0.")
+
+    is_fifo = item.valuation_method == ValuationMethod.FIFO.value
+    await _assert_wac_not_backdated(db, company_id, item, godown_id, movement_date)
 
     lots_stmt = (
         select(InventoryLot)
@@ -489,18 +661,36 @@ async def issue_stock(
             InventoryLot.qty_available > ZERO,
         )
         .order_by(InventoryLot.received_date.asc(), InventoryLot.id.asc())
+        .with_for_update()
     )
-    open_lots = list((await db.execute(lots_stmt)).scalars().all())
+    all_open = list((await db.execute(lots_stmt)).scalars().all())
 
-    if preferred_source_invoice_id is not None:
-        open_lots.sort(
+    prev_qty, prev_avg, prev_value = await _get_latest_running_position(
+        db, company_id, item.id, godown_id
+    )
+    on_hand = quantize_money(
+        sum((quantize_money(l.qty_available) for l in all_open), ZERO)
+    )
+    if on_hand != prev_qty:
+        raise InvalidVoucherError(
+            f"Stock sub-ledger out of sync for {item.sku} @ godown {godown_id}: "
+            f"lots={on_hand}, running={prev_qty}."
+        )
+
+    eligible = [l for l in all_open if l.received_date <= movement_date]
+    if restrict_to_source_invoice and preferred_source_invoice_id is not None:
+        eligible = [
+            l for l in eligible if l.source_invoice_id == preferred_source_invoice_id
+        ]
+    elif preferred_source_invoice_id is not None:
+        eligible.sort(
             key=lambda lot: 0
             if lot.source_invoice_id == preferred_source_invoice_id
             else 1
         )
 
     total_available = quantize_money(
-        sum((quantize_money(lot.qty_available) for lot in open_lots), ZERO)
+        sum((quantize_money(lot.qty_available) for lot in eligible), ZERO)
     )
     if total_available < q_qty:
         raise InsufficientStockError(
@@ -511,80 +701,39 @@ async def issue_stock(
             available_qty=total_available,
         )
 
-    prev_qty, prev_avg = await _get_latest_running_state(
-        db, company_id, item.id, godown_id
-    )
-
     remaining = q_qty
     consumed: list[tuple[InventoryLot, Decimal]] = []
-    for lot in open_lots:
+    fifo_costs: list[Decimal] = []
+    for lot in eligible:
         if remaining <= ZERO:
             break
         avail = quantize_money(lot.qty_available)
         if avail <= ZERO:
             continue
         take = min(avail, remaining)
+        fifo_costs.append(_fifo_take_cost(avail, take, quantize_money(lot.unit_cost)))
         lot.qty_available = quantize_money(avail - take)
         consumed.append((lot, take))
         remaining = quantize_money(remaining - take)
 
     rem_qty = quantize_money(prev_qty - q_qty)
-    if rem_qty < ZERO:
-        rem_qty = ZERO
-
-    alloc_rows: list[FifoLotAllocation] = []
-    if item.valuation_method == ValuationMethod.FIFO.value:
-        total_cogs = ZERO
-        for lot, take in consumed:
-            alloc_cost = (take * quantize_money(lot.unit_cost)).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
-            total_cogs += alloc_cost
-            alloc_rows.append(
-                FifoLotAllocation(
-                    company_id=company_id,
-                    inventory_lot_id=lot.id,
-                    qty_allocated=take,
-                    unit_cost=quantize_money(lot.unit_cost),
-                    total_cost=alloc_cost,
-                    is_reversed=False,
-                )
-            )
-        total_cogs = quantize_money(total_cogs)
-        movement_unit_cost = (total_cogs / q_qty).quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
-        rem_value = sum(
-            (
-                (quantize_money(l.qty_available) * quantize_money(l.unit_cost)).quantize(
-                    MONEY_QUANT, rounding=ROUND_HALF_UP
-                )
-                for l in open_lots
-                if quantize_money(l.qty_available) > ZERO
-            ),
-            ZERO,
-        )
-        new_avg_cost = (
-            (rem_value / rem_qty).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-            if rem_qty > ZERO
-            else ZERO
-        )
+    if is_fifo:
+        priced = [
+            (lot, take, cost)
+            for (lot, take), cost in zip(consumed, fifo_costs, strict=True)
+        ]
+        total_cogs = quantize_money(sum(fifo_costs, ZERO))
+        new_value = quantize_money(prev_value - total_cogs)
     else:
-        movement_unit_cost = prev_avg
-        total_cogs = (q_qty * prev_avg).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        new_avg_cost = prev_avg if rem_qty > ZERO else ZERO
-        for lot, take in consumed:
-            alloc_cost = (take * prev_avg).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-            alloc_rows.append(
-                FifoLotAllocation(
-                    company_id=company_id,
-                    inventory_lot_id=lot.id,
-                    qty_allocated=take,
-                    unit_cost=prev_avg,
-                    total_cost=alloc_cost,
-                    is_reversed=False,
-                )
-            )
+        raw_wac_cogs = quantize_money(q_qty * prev_avg)
+        total_cogs = (
+            prev_value if rem_qty == ZERO else min(prev_value, raw_wac_cogs)
+        )
+        priced = _spread_cost(consumed, total_cogs, q_qty)
+        new_value = quantize_money(prev_value - total_cogs)
+
+    movement_unit_cost = quantize_money(total_cogs / q_qty)
+    new_avg_cost = quantize_money(new_value / rem_qty) if rem_qty > ZERO else ZERO
 
     movement = StockMovement(
         company_id=company_id,
@@ -601,16 +750,50 @@ async def issue_stock(
         total_cost=total_cogs,
         running_qty=rem_qty,
         running_avg_cost=new_avg_cost,
+        running_value=new_value,
     )
     db.add(movement)
     await db.flush()
 
-    for alloc in alloc_rows:
-        alloc.stock_movement_id = movement.id
-        db.add(alloc)
+    for lot, take, cost in priced:
+        db.add(
+            FifoLotAllocation(
+                company_id=company_id,
+                inventory_lot_id=lot.id,
+                stock_movement_id=movement.id,
+                qty_allocated=take,
+                unit_cost=(
+                    quantize_money(lot.unit_cost)
+                    if is_fifo
+                    else (quantize_money(cost / take) if take > ZERO else ZERO)
+                ),
+                total_cost=cost,
+                is_reversed=False,
+            )
+        )
 
     await db.flush()
     return movement, total_cogs
+
+
+async def _effective_reversal_date(
+    db: AsyncSession,
+    company_id: int,
+    item_id: int,
+    godown_id: int,
+    requested_date: date,
+) -> date:
+    """Keeps cancellation movements chronologically >= latest movement so Stock Ledger stays monotonic."""
+    last_date = (
+        await db.execute(
+            select(func.max(StockMovement.movement_date)).where(
+                StockMovement.company_id == company_id,
+                StockMovement.item_id == item_id,
+                StockMovement.godown_id == godown_id,
+            )
+        )
+    ).scalar_one_or_none()
+    return max(requested_date, last_date) if last_date is not None else requested_date
 
 
 async def reverse_inward_invoice_lots(
@@ -623,7 +806,8 @@ async def reverse_inward_invoice_lots(
 ) -> None:
     """
     Aborts with 409 LOT_ALREADY_CONSUMED if any lot created by this Purchase/Credit Note
-    has already been consumed; otherwise zeroes the lots and appends OUT reversal movements.
+    has already been consumed OR (for WEIGHTED_AVG) if any later OUT movement depended on it;
+    otherwise zeroes the lots and appends OUT reversal movements.
     """
     lots_stmt = (
         select(InventoryLot)
@@ -633,6 +817,7 @@ async def reverse_inward_invoice_lots(
             InventoryLot.source_invoice_id == invoice_id,
         )
         .order_by(InventoryLot.id.asc())
+        .with_for_update()
     )
     lots = list((await db.execute(lots_stmt)).scalars().all())
     for lot in lots:
@@ -645,45 +830,67 @@ async def reverse_inward_invoice_lots(
             )
 
     for lot in lots:
-        prev_qty, prev_avg = await _get_latest_running_state(
+        if lot.item.valuation_method == ValuationMethod.FIFO.value:
+            continue
+        in_mov_id = (
+            await db.execute(
+                select(func.min(StockMovement.id)).where(
+                    StockMovement.company_id == company_id,
+                    StockMovement.invoice_id == invoice_id,
+                    StockMovement.invoice_line_id == lot.source_invoice_line_id,
+                    StockMovement.direction == StockDirection.IN.value,
+                )
+            )
+        ).scalar_one_or_none()
+        later_out = (
+            await db.execute(
+                select(StockMovement.id)
+                .where(
+                    StockMovement.company_id == company_id,
+                    StockMovement.item_id == lot.item_id,
+                    StockMovement.godown_id == lot.godown_id,
+                    StockMovement.direction == StockDirection.OUT.value,
+                    StockMovement.movement_reason
+                    != MovementReason.CANCELLATION_REVERSAL.value,
+                    StockMovement.id > (in_mov_id or 0),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if later_out is not None:
+            raise LotAlreadyConsumedError(
+                lot_id=lot.id,
+                batch_ref=lot.batch_ref,
+                qty_in=quantize_money(lot.qty_in),
+                qty_available=quantize_money(lot.qty_available),
+            )
+
+    for lot in lots:
+        prev_qty, _prev_avg, prev_value = await _get_latest_running_position(
             db, company_id, lot.item_id, lot.godown_id
         )
         q_in = quantize_money(lot.qty_in)
         u_cost = quantize_money(lot.unit_cost)
-        rev_total_cost = (q_in * u_cost).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        rev_total_cost = quantize_money(q_in * u_cost)
 
         lot.qty_available = ZERO
         await db.flush()
 
-        new_qty = max(ZERO, quantize_money(prev_qty - q_in))
+        new_qty = quantize_money(prev_qty - q_in)
+        if new_qty < ZERO:
+            raise InvalidVoucherError(f"Reversal would drive lot {lot.id} stock negative.")
+        new_value = quantize_money(prev_value - rev_total_cost)
         if new_qty == ZERO:
             new_avg_cost = ZERO
-        elif lot.item.valuation_method == ValuationMethod.FIFO.value:
-            open_stmt = select(InventoryLot).where(
-                InventoryLot.company_id == company_id,
-                InventoryLot.item_id == lot.item_id,
-                InventoryLot.godown_id == lot.godown_id,
-                InventoryLot.qty_available > ZERO,
-            )
-            rem_lots = list((await db.execute(open_stmt)).scalars().all())
-            rem_value = sum(
-                (
-                    (quantize_money(l.qty_available) * quantize_money(l.unit_cost)).quantize(
-                        MONEY_QUANT, rounding=ROUND_HALF_UP
-                    )
-                    for l in rem_lots
-                ),
-                ZERO,
-            )
-            new_avg_cost = (rem_value / new_qty).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
+            if new_value != ZERO:
+                rev_total_cost = quantize_money(rev_total_cost + new_value)
+                new_value = ZERO
         else:
-            rem_value = max(ZERO, (prev_qty * prev_avg) - (q_in * u_cost))
-            new_avg_cost = (rem_value / new_qty).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
+            new_avg_cost = quantize_money(new_value / new_qty)
 
+        eff_rev_date = await _effective_reversal_date(
+            db, company_id, lot.item_id, lot.godown_id, reversal_date
+        )
         db.add(
             StockMovement(
                 company_id=company_id,
@@ -692,7 +899,7 @@ async def reverse_inward_invoice_lots(
                 invoice_id=invoice_id,
                 invoice_line_id=lot.source_invoice_line_id,
                 voucher_id=voucher_id,
-                movement_date=reversal_date,
+                movement_date=eff_rev_date,
                 direction=StockDirection.OUT.value,
                 movement_reason=MovementReason.CANCELLATION_REVERSAL.value,
                 quantity=q_in,
@@ -700,6 +907,7 @@ async def reverse_inward_invoice_lots(
                 total_cost=rev_total_cost,
                 running_qty=new_qty,
                 running_avg_cost=new_avg_cost,
+                running_value=new_value,
             )
         )
         await db.flush()
@@ -717,9 +925,10 @@ async def reverse_outward_invoice_movements(
     mov_stmt = (
         select(StockMovement)
         .options(
+            selectinload(StockMovement.item),
             selectinload(StockMovement.allocations).selectinload(
                 FifoLotAllocation.inventory_lot
-            )
+            ),
         )
         .where(
             StockMovement.company_id == company_id,
@@ -729,6 +938,47 @@ async def reverse_outward_invoice_movements(
         .order_by(StockMovement.id.asc())
     )
     movements = list((await db.execute(mov_stmt)).scalars().all())
+
+    # D3(c): Block cancelling historical WAC OUT movements once subsequent movements depend on them.
+    for mov in movements:
+        if mov.item.valuation_method != ValuationMethod.FIFO.value:
+            later_mov = (
+                await db.execute(
+                    select(StockMovement.id)
+                    .where(
+                        StockMovement.company_id == company_id,
+                        StockMovement.item_id == mov.item_id,
+                        StockMovement.godown_id == mov.godown_id,
+                        StockMovement.movement_reason
+                        != MovementReason.CANCELLATION_REVERSAL.value,
+                        StockMovement.id > mov.id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if later_mov is not None:
+                raise InvalidVoucherError(
+                    f"Cannot cancel WAC outward invoice id={invoice_id} for {mov.item.sku}: "
+                    "subsequent stock movements already depend on its running average cost. "
+                    "Issue a Credit Note instead."
+                )
+
+    # D5: Acquire explicit row locks on affected InventoryLot rows for PostgreSQL parity.
+    lot_ids = sorted(
+        {
+            alloc.inventory_lot_id
+            for mov in movements
+            for alloc in mov.allocations
+            if not alloc.is_reversed
+        }
+    )
+    if lot_ids:
+        await db.execute(
+            select(InventoryLot)
+            .where(InventoryLot.company_id == company_id, InventoryLot.id.in_(lot_ids))
+            .order_by(InventoryLot.id.asc())
+            .with_for_update()
+        )
 
     for mov in movements:
         for alloc in mov.allocations:
@@ -740,18 +990,16 @@ async def reverse_outward_invoice_movements(
             )
             alloc.is_reversed = True
 
-        prev_qty, prev_avg = await _get_latest_running_state(
+        prev_qty, _prev_avg, prev_value = await _get_latest_running_position(
             db, company_id, mov.item_id, mov.godown_id
         )
         mov_qty = quantize_money(mov.quantity)
         mov_total = quantize_money(mov.total_cost)
         new_qty = quantize_money(prev_qty + mov_qty)
-        new_avg_cost = (
-            (((prev_qty * prev_avg) + mov_total) / new_qty).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
-            if new_qty > ZERO
-            else ZERO
+        new_value = quantize_money(prev_value + mov_total)
+        new_avg_cost = quantize_money(new_value / new_qty) if new_qty > ZERO else ZERO
+        eff_rev_date = await _effective_reversal_date(
+            db, company_id, mov.item_id, mov.godown_id, reversal_date
         )
 
         db.add(
@@ -762,7 +1010,7 @@ async def reverse_outward_invoice_movements(
                 invoice_id=invoice_id,
                 invoice_line_id=mov.invoice_line_id,
                 voucher_id=voucher_id,
-                movement_date=reversal_date,
+                movement_date=eff_rev_date,
                 direction=StockDirection.IN.value,
                 movement_reason=MovementReason.CANCELLATION_REVERSAL.value,
                 quantity=mov_qty,
@@ -770,6 +1018,7 @@ async def reverse_outward_invoice_movements(
                 total_cost=mov_total,
                 running_qty=new_qty,
                 running_avg_cost=new_avg_cost,
+                running_value=new_value,
             )
         )
         await db.flush()
@@ -820,20 +1069,26 @@ async def get_stock_summary(
         lots_by_item.setdefault(lot.item_id, []).append(lot)
 
     # Latest movement per (item_id, godown_id) for WEIGHTED_AVG valuation
-    all_movs = list(
+    latest_id_subq = (
+        select(func.max(StockMovement.id).label("max_id"))
+        .where(StockMovement.company_id == company.id)
+        .group_by(StockMovement.item_id, StockMovement.godown_id)
+        .subquery()
+    )
+    latest_movs = list(
         (
             await db.execute(
-                select(StockMovement)
-                .where(StockMovement.company_id == company.id)
-                .order_by(StockMovement.id.asc())
+                select(StockMovement).join(
+                    latest_id_subq, StockMovement.id == latest_id_subq.c.max_id
+                )
             )
         )
         .scalars()
         .all()
     )
-    latest_by_item_godown: dict[tuple[int, int], StockMovement] = {}
-    for mov in all_movs:
-        latest_by_item_godown[(mov.item_id, mov.godown_id)] = mov
+    latest_by_item_godown: dict[tuple[int, int], StockMovement] = {
+        (mov.item_id, mov.godown_id): mov for mov in latest_movs
+    }
 
     rows: list[StockSummaryRow] = []
     grand_total = ZERO
@@ -848,10 +1103,10 @@ async def get_stock_summary(
             closing_value = quantize_money(
                 sum(
                     (
-                        (
+                        quantize_money(
                             quantize_money(l.qty_available)
                             * quantize_money(l.unit_cost)
-                        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+                        )
                         for l in item_lots
                     ),
                     ZERO,
@@ -867,16 +1122,7 @@ async def get_stock_summary(
                 sum((quantize_money(m.running_qty) for m in item_movs), ZERO)
             )
             closing_value = quantize_money(
-                sum(
-                    (
-                        (
-                            quantize_money(m.running_qty)
-                            * quantize_money(m.running_avg_cost)
-                        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-                        for m in item_movs
-                    ),
-                    ZERO,
-                )
+                sum((quantize_money(m.running_value) for m in item_movs), ZERO)
             )
 
         avg_rate = (
@@ -973,12 +1219,22 @@ async def get_godown_stock(
         if lot.godown_id in godowns and lot.item_id in items:
             lots_by_pair.setdefault((lot.godown_id, lot.item_id), []).append(lot)
 
-    movs_stmt = select(StockMovement).where(StockMovement.company_id == company.id)
+    mov_subq_stmt = select(func.max(StockMovement.id).label("max_id")).where(
+        StockMovement.company_id == company.id
+    )
     if godown_id is not None:
-        movs_stmt = movs_stmt.where(StockMovement.godown_id == godown_id)
-    movs_stmt = movs_stmt.order_by(StockMovement.id.asc())
+        mov_subq_stmt = mov_subq_stmt.where(StockMovement.godown_id == godown_id)
+    mov_subq = mov_subq_stmt.group_by(
+        StockMovement.godown_id, StockMovement.item_id
+    ).subquery()
     latest_by_pair: dict[tuple[int, int], StockMovement] = {}
-    for mov in (await db.execute(movs_stmt)).scalars().all():
+    for mov in (
+        await db.execute(
+            select(StockMovement).join(
+                mov_subq, StockMovement.id == mov_subq.c.max_id
+            )
+        )
+    ).scalars().all():
         if mov.godown_id in godowns and mov.item_id in items:
             latest_by_pair[(mov.godown_id, mov.item_id)] = mov
 
@@ -999,10 +1255,10 @@ async def get_godown_stock(
             closing_value = quantize_money(
                 sum(
                     (
-                        (
+                        quantize_money(
                             quantize_money(l.qty_available)
                             * quantize_money(l.unit_cost)
-                        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+                        )
                         for l in pair_lots
                     ),
                     ZERO,
@@ -1013,9 +1269,7 @@ async def get_godown_stock(
             if mov is None:
                 continue
             total_qty = quantize_money(mov.running_qty)
-            closing_value = (total_qty * quantize_money(mov.running_avg_cost)).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
+            closing_value = quantize_money(mov.running_value)
 
         if total_qty <= ZERO:
             continue
@@ -1092,6 +1346,7 @@ async def get_item_stock_ledger(
             total_cost=quantize_money(m.total_cost),
             running_qty=quantize_money(m.running_qty),
             running_avg_cost=quantize_money(m.running_avg_cost),
+            running_value=quantize_money(m.running_value),
             created_at=m.created_at,
         )
         for m in rows

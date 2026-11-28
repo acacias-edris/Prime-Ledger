@@ -119,8 +119,7 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'banking',
     label: 'Banking & BRS',
-    section: 'upcoming',
-    milestoneTag: 'M4',
+    section: 'core',
     icon: <Landmark className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
@@ -267,7 +266,7 @@ export function AppShell({
                   LedgerPrime
                 </p>
                 <p className="truncate font-mono text-[11px] text-muted-text">
-                  v0.3 · GST &amp; Stock
+                  v0.4 · Banking &amp; BRS
                 </p>
               </div>
             </div>

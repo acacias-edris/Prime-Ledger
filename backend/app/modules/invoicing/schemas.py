@@ -23,6 +23,7 @@ class InvoiceLineCreate(BaseModel):
     discount_pct: MoneyInput = ZERO
     discount_amount: MoneyInput = ZERO
     tax_slab_id: int | None = None
+    is_itc_eligible: bool = True
     batch_ref: str | None = Field(default=None, max_length=64)
     expiry_date: date | None = None
 
@@ -36,6 +37,8 @@ class InvoiceLineCreate(BaseModel):
             raise ValueError("discount_pct must be between 0 and 100.")
         if self.discount_amount < ZERO:
             raise ValueError("discount_amount must be >= 0.")
+        if self.discount_pct > ZERO and self.discount_amount > ZERO:
+            raise ValueError("Provide either discount_pct or discount_amount, not both.")
         if self.item_id is None and not (self.description and self.description.strip()):
             raise ValueError("Either item_id or description is required.")
         return self
@@ -61,12 +64,9 @@ class InvoiceCreate(BaseModel):
     def _validate_invoice(self) -> "InvoiceCreate":
         if self.status == InvoiceStatus.CANCELLED:
             raise ValueError("Cannot create an invoice directly in CANCELLED status.")
-        if self.is_rcm and self.invoice_type not in (
-            InvoiceType.PURCHASE,
-            InvoiceType.DEBIT_NOTE,
-        ):
+        if self.is_rcm and self.supply_type != SupplyType.REGULAR:
             raise ValueError(
-                "Reverse Charge Mechanism (is_rcm) is only applicable on PURCHASE or DEBIT_NOTE."
+                "Reverse Charge Mechanism (is_rcm) cannot apply to export or SEZ zero-rated supplies."
             )
         return self
 
@@ -137,6 +137,7 @@ class InvoiceLineRead(BaseModel):
     cess_amount: MoneyStr
     line_total: MoneyStr
     line_cogs: MoneyStr
+    is_itc_eligible: bool = True
     batch_ref: str | None
     expiry_date: date | None
 

@@ -103,12 +103,10 @@ class MoneyNumeric18_4(TypeDecorator[Decimal]):
             return None
         if dialect.name == "sqlite":
             if isinstance(value, float):
-                if not value.is_integer():
-                    raise TypeError(
-                        f"SQLite returned float {value!r} for a scaled money column "
-                        "(AVG/division/unscaled literal?) -- precision lost."
-                    )
-                value = int(value)
+                raise TypeError(
+                    f"SQLite returned REAL {value!r} for a scaled-integer money column "
+                    "(overflow / AVG / division?) -- precision lost."
+                )
             return (Decimal(int(value)) / MONEY_SCALE).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )

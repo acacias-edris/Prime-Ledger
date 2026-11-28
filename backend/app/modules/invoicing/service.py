@@ -16,12 +16,14 @@ from app.core.money import MONEY_QUANT, ZERO, quantize_money
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab
 from app.models.inventory import (
+    FifoLotAllocation,
     Godown,
     InventoryItem,
     ItemType,
     MovementReason,
     StockDirection,
     StockMovement,
+    ValuationMethod,
 )
 from app.models.invoicing import (
     Invoice,
@@ -86,13 +88,19 @@ SYSTEM_LEDGER_NAMES: tuple[str, ...] = (
     "Input CGST",
     "Input SGST",
     "Input IGST",
-    "RCM Output Tax Payable",
     "Round Off",
 )
 
+RCM_CASH_LEDGER_SPECS: dict[str, tuple[str, str]] = {
+    "CGST": ("2136", "Output CGST (RCM Cash)"),
+    "SGST": ("2137", "Output SGST (RCM Cash)"),
+    "IGST": ("2138", "Output IGST (RCM Cash)"),
+    "CESS": ("2139", "Output Cess (RCM Cash)"),
+}
+
 INVOICE_SEQUENCE_CONFIG: dict[InvoiceType, tuple[str, str]] = {
     InvoiceType.SALES: ("INVOICE_SALES", "INV"),
-    InvoiceType.PURCHASE: ("PURCHASE", "PUR"),
+    InvoiceType.PURCHASE: ("INVOICE_PURCHASE", "PINV"),
     InvoiceType.CREDIT_NOTE: ("CREDIT_NOTE", "CN"),
     InvoiceType.DEBIT_NOTE: ("DEBIT_NOTE", "DN"),
 }
@@ -151,6 +159,30 @@ async def _resolve_system_ledgers(
     return by_name
 
 
+async def _allocate_system_ledger_code(
+    db: AsyncSession, company_id: int, preferred_code: str
+) -> str:
+    """Returns preferred_code if unused by another ledger in company, else generates unique code."""
+    existing_codes = set(
+        (
+            await db.execute(
+                select(Ledger.code).where(Ledger.company_id == company_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if preferred_code not in existing_codes:
+        return preferred_code
+    for suffix in range(1, 100):
+        candidate = f"SYS-{preferred_code}-{suffix}"
+        if candidate not in existing_codes:
+            return candidate
+    raise InvalidVoucherError(
+        f"Unable to allocate unique system ledger code near '{preferred_code}'."
+    )
+
+
 async def _resolve_or_create_cess_ledger(
     db: AsyncSession, company_id: int, *, is_input: bool
 ) -> Ledger:
@@ -176,13 +208,57 @@ async def _resolve_or_create_cess_ledger(
     if grp is None:
         raise ResourceNotFoundError(f"Account group '{group_name}' not found.")
 
+    alloc_code = await _allocate_system_ledger_code(
+        db, company_id, "2124" if is_input else "2135"
+    )
     ledger = Ledger(
         company_id=company_id,
         group_id=grp.id,
-        code="2124" if is_input else "2135",
+        code=alloc_code,
         name=target_name,
         opening_balance=ZERO,
         opening_dr_cr="DR" if is_input else "CR",
+        is_system_ledger=True,
+        is_active=True,
+    )
+    db.add(ledger)
+    await db.flush()
+    return ledger
+
+
+async def _resolve_or_create_rcm_ledger(
+    db: AsyncSession, company_id: int, *, head: str
+) -> Ledger:
+    code, target_name = RCM_CASH_LEDGER_SPECS[head]
+    existing = (
+        await db.execute(
+            select(Ledger).where(
+                Ledger.company_id == company_id, Ledger.name == target_name
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    grp = (
+        await db.execute(
+            select(AccountGroup).where(
+                AccountGroup.company_id == company_id,
+                AccountGroup.name == "Duties & Taxes",
+            )
+        )
+    ).scalar_one_or_none()
+    if grp is None:
+        raise ResourceNotFoundError("Account group 'Duties & Taxes' not found.")
+
+    alloc_code = await _allocate_system_ledger_code(db, company_id, code)
+    ledger = Ledger(
+        company_id=company_id,
+        group_id=grp.id,
+        code=alloc_code,
+        name=target_name,
+        opening_balance=ZERO,
+        opening_dr_cr="CR",
         is_system_ledger=True,
         is_active=True,
     )
@@ -204,6 +280,7 @@ async def _load_invoice_detail(
             selectinload(Invoice.lines).selectinload(InvoiceLine.tax_slab),
         )
         .where(Invoice.id == invoice_id, Invoice.company_id == company.id)
+        .execution_options(populate_existing=True)
     )
     invoice = (await db.execute(stmt)).scalar_one_or_none()
     if invoice is None:
@@ -287,6 +364,7 @@ def _serialize_invoice_detail(
                 cess_amount=cess_a,
                 line_total=quantize_money(ln.line_total),
                 line_cogs=quantize_money(ln.line_cogs),
+                is_itc_eligible=bool(ln.is_itc_eligible),
                 batch_ref=ln.batch_ref,
                 expiry_date=ln.expiry_date,
             )
@@ -367,6 +445,171 @@ def _serialize_invoice_detail(
             state_code=invoice.party_state_code_snapshot,
         ),
     )
+
+
+async def _resolve_return_layers(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    original_invoice_id: int,
+    item_id: int,
+    return_qty: Decimal,
+    exclude_invoice_id: int,
+    already_in_this_note: Decimal = ZERO,
+) -> list[tuple[Decimal, Decimal, Decimal]]:
+    """
+    Returns (qty, unit_cost, exact_total_cost) layers to restore, newest-consumed first,
+    telescoped strictly against FifoLotAllocation.total_cost so partial or 100% returns
+    reverse COGS with zero 0.0001 drift across any split partition.
+    """
+    rows = (
+        await db.execute(
+            select(
+                FifoLotAllocation.qty_allocated,
+                FifoLotAllocation.unit_cost,
+                FifoLotAllocation.total_cost,
+            )
+            .join(StockMovement, FifoLotAllocation.stock_movement_id == StockMovement.id)
+            .where(
+                StockMovement.company_id == company_id,
+                StockMovement.invoice_id == original_invoice_id,
+                StockMovement.item_id == item_id,
+                StockMovement.direction == StockDirection.OUT.value,
+                FifoLotAllocation.is_reversed.is_(False),
+            )
+            .order_by(StockMovement.id.asc(), FifoLotAllocation.id.asc())
+        )
+    ).all()
+    layers = [
+        (quantize_money(qa), quantize_money(uc), quantize_money(tc))
+        for qa, uc, tc in rows
+    ]
+    sold = quantize_money(sum((lq for lq, _, _ in layers), ZERO))
+
+    prior_qtys = (
+        await db.execute(
+            select(InvoiceLine.quantity)
+            .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+            .where(
+                Invoice.company_id == company_id,
+                Invoice.original_invoice_id == original_invoice_id,
+                Invoice.invoice_type == InvoiceType.CREDIT_NOTE.value,
+                Invoice.status == InvoiceStatus.POSTED.value,
+                Invoice.id != exclude_invoice_id,
+                InvoiceLine.item_id == item_id,
+            )
+        )
+    ).scalars().all()
+    already = quantize_money(
+        sum((quantize_money(x) for x in prior_qtys), ZERO) + already_in_this_note
+    )
+    if quantize_money(already + return_qty) > sold:
+        raise InvalidVoucherError(
+            f"Return qty {return_qty} exceeds sold {sold} minus already returned {already}."
+        )
+
+    skip = already
+    need = quantize_money(return_qty)
+    out: list[tuple[Decimal, Decimal, Decimal]] = []
+    for lq, lc, l_total in reversed(layers):
+        if skip >= lq:
+            skip = quantize_money(skip - lq)
+            continue
+        avail = quantize_money(lq - skip)
+        take = min(avail, need)
+        end_qty = quantize_money(skip + take)
+        cost_before = (
+            quantize_money(l_total * skip / lq) if skip > ZERO and lq > ZERO else ZERO
+        )
+        cost_after = (
+            l_total if end_qty == lq else quantize_money(l_total * end_qty / lq)
+        )
+        take_cost = quantize_money(cost_after - cost_before)
+        skip = ZERO
+        eff_uc = quantize_money(take_cost / take) if take > ZERO else lc
+        out.append((take, eff_uc, take_cost))
+        need = quantize_money(need - take)
+        if need <= ZERO:
+            break
+    return out
+
+
+async def _assert_note_value_cap(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    original_invoice: Invoice,
+    note: Invoice,
+) -> None:
+    """CGST Sec 34: Credit/Debit Note cannot pre-date or exceed original taxable value."""
+    if note.invoice_date < original_invoice.invoice_date:
+        raise InvalidVoucherError(
+            f"{note.invoice_type} date ({note.invoice_date.isoformat()}) cannot precede "
+            f"original invoice date ({original_invoice.invoice_date.isoformat()})."
+        )
+    prior_taxables = (
+        await db.execute(
+            select(Invoice.taxable_total).where(
+                Invoice.company_id == company_id,
+                Invoice.original_invoice_id == original_invoice.id,
+                Invoice.invoice_type == note.invoice_type,
+                Invoice.status == InvoiceStatus.POSTED.value,
+                Invoice.id != note.id,
+            )
+        )
+    ).scalars().all()
+    already_val = quantize_money(sum((quantize_money(v) for v in prior_taxables), ZERO))
+    orig_val = quantize_money(original_invoice.taxable_total)
+    if quantize_money(already_val + quantize_money(note.taxable_total)) > orig_val:
+        raise InvalidVoucherError(
+            f"Cumulative {note.invoice_type} taxable value exceeds original invoice "
+            f"taxable_total ({orig_val})."
+        )
+
+
+async def _assert_item_return_qty_cap(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    original_invoice_id: int,
+    note_type: InvoiceType,
+    item_id: int,
+    return_qty: Decimal,
+    exclude_invoice_id: int,
+    already_in_this_note: Decimal = ZERO,
+) -> None:
+    """Caps cumulative Credit Note / Debit Note item quantity against original invoice."""
+    orig_qtys = (
+        await db.execute(
+            select(InvoiceLine.quantity).where(
+                InvoiceLine.invoice_id == original_invoice_id,
+                InvoiceLine.item_id == item_id,
+            )
+        )
+    ).scalars().all()
+    orig_qty = quantize_money(sum((quantize_money(x) for x in orig_qtys), ZERO))
+
+    prior_qtys = (
+        await db.execute(
+            select(InvoiceLine.quantity)
+            .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+            .where(
+                Invoice.company_id == company_id,
+                Invoice.original_invoice_id == original_invoice_id,
+                Invoice.invoice_type == note_type.value,
+                Invoice.status == InvoiceStatus.POSTED.value,
+                Invoice.id != exclude_invoice_id,
+                InvoiceLine.item_id == item_id,
+            )
+        )
+    ).scalars().all()
+    already = quantize_money(
+        sum((quantize_money(x) for x in prior_qtys), ZERO) + already_in_this_note
+    )
+    if quantize_money(already + return_qty) > orig_qty:
+        raise InvalidVoucherError(
+            f"Return qty {return_qty} exceeds original invoice qty {orig_qty} minus already returned {already}."
+        )
 
 
 async def _post_invoice_internal(
@@ -464,20 +707,36 @@ async def _post_invoice_internal(
                     _add_leg(cogs_lid, "DR", cogs, f"COGS ({item.sku})")
                     _add_leg(inv_lid, "CR", cogs, f"Stock outward ({item.sku})")
 
-        _add_leg(
-            sys_ledgers["Output CGST"].id, "CR", quantize_money(invoice.cgst_total), "Output CGST"
-        )
-        _add_leg(
-            sys_ledgers["Output SGST"].id, "CR", quantize_money(invoice.sgst_total), "Output SGST"
-        )
-        _add_leg(
-            sys_ledgers["Output IGST"].id, "CR", quantize_money(invoice.igst_total), "Output IGST"
-        )
-        if quantize_money(invoice.cess_total) > ZERO:
-            cess_ledger = await _resolve_or_create_cess_ledger(
-                db, company.id, is_input=False
+        # D1: under RCM the recipient self-assesses; supplier posts NO output tax legs.
+        if not invoice.is_rcm:
+            _add_leg(
+                sys_ledgers["Output CGST"].id,
+                "CR",
+                quantize_money(invoice.cgst_total),
+                "Output CGST",
             )
-            _add_leg(cess_ledger.id, "CR", quantize_money(invoice.cess_total), "Output Cess")
+            _add_leg(
+                sys_ledgers["Output SGST"].id,
+                "CR",
+                quantize_money(invoice.sgst_total),
+                "Output SGST",
+            )
+            _add_leg(
+                sys_ledgers["Output IGST"].id,
+                "CR",
+                quantize_money(invoice.igst_total),
+                "Output IGST",
+            )
+            if quantize_money(invoice.cess_total) > ZERO:
+                cess_ledger = await _resolve_or_create_cess_ledger(
+                    db, company.id, is_input=False
+                )
+                _add_leg(
+                    cess_ledger.id,
+                    "CR",
+                    quantize_money(invoice.cess_total),
+                    "Output Cess",
+                )
 
         ro = quantize_money(invoice.round_off)
         if ro > ZERO:
@@ -486,16 +745,44 @@ async def _post_invoice_internal(
             _add_leg(sys_ledgers["Round Off"].id, "DR", abs(ro), "Invoice round-off (-)")
 
     elif inv_type == InvoiceType.PURCHASE:
+        elig_cgst = ZERO
+        elig_sgst = ZERO
+        elig_igst = ZERO
+        elig_cess = ZERO
+
         for ln in invoice.lines:
             item = items_by_id.get(ln.item_id) if ln.item_id is not None else None
             taxable = quantize_money(ln.taxable_amount)
             qty = quantize_money(ln.quantity)
+            line_tax = quantize_money(
+                quantize_money(ln.cgst_amount)
+                + quantize_money(ln.sgst_amount)
+                + quantize_money(ln.igst_amount)
+                + quantize_money(ln.cess_amount)
+            )
+            if ln.is_itc_eligible:
+                elig_cgst = quantize_money(elig_cgst + quantize_money(ln.cgst_amount))
+                elig_sgst = quantize_money(elig_sgst + quantize_money(ln.sgst_amount))
+                elig_igst = quantize_money(elig_igst + quantize_money(ln.igst_amount))
+                elig_cess = quantize_money(elig_cess + quantize_money(ln.cess_amount))
+                cost_basis = taxable
+            else:
+                # G1 (Sec 17(5) blocked ITC): tax becomes part of asset/expense cost.
+                cost_basis = quantize_money(taxable + line_tax)
+
             if item is not None and item.item_type == ItemType.GOODS.value:
                 if ln.godown_id is None:
                     raise InvalidVoucherError(
                         f"Line #{ln.line_no} ({item.sku}): godown_id is required for GOODS."
                     )
-                landed_unit_cost = (taxable / qty).quantize(
+                inv_lid = item.inventory_ledger_id or sys_ledgers["Stock-in-Hand"].id
+                # D10: Prevent diverting GOODS stock asset out of perpetual inventory ledger.
+                if ln.account_ledger_id is not None and ln.account_ledger_id != inv_lid:
+                    raise InvalidVoucherError(
+                        f"Line #{ln.line_no} ({item.sku}): GOODS lines post to the item's inventory "
+                        "ledger; account_ledger_id override is not allowed in perpetual inventory."
+                    )
+                landed_unit_cost = (cost_basis / qty).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
                 _lot, mov = await inventory_service.receive_stock(
@@ -513,14 +800,9 @@ async def _post_invoice_internal(
                     expiry_date=ln.expiry_date,
                     line_no=ln.line_no,
                 )
-                in_cost = quantize_money(mov.total_cost) if mov else taxable
-                inv_lid = (
-                    ln.account_ledger_id
-                    or item.inventory_ledger_id
-                    or sys_ledgers["Stock-in-Hand"].id
-                )
+                in_cost = quantize_money(mov.total_cost) if mov else cost_basis
                 _add_leg(inv_lid, "DR", in_cost, f"Stock inward ({item.sku})")
-                cost_diff = quantize_money(taxable - in_cost)
+                cost_diff = quantize_money(cost_basis - in_cost)
                 pur_lid = item.purchase_ledger_id or sys_ledgers["Purchase Account"].id
                 if cost_diff > ZERO:
                     _add_leg(pur_lid, "DR", cost_diff, "Purchase rounding variance")
@@ -532,22 +814,22 @@ async def _post_invoice_internal(
                     or (item.purchase_ledger_id if item else None)
                     or sys_ledgers["Purchase Account"].id
                 )
-                _add_leg(pur_lid, "DR", taxable, f"Purchase ({ln.description[:40]})")
+                _add_leg(
+                    pur_lid,
+                    "DR",
+                    cost_basis,
+                    f"Purchase ({ln.description[:40]})"
+                    + (" [Sec 17(5) Blocked ITC]" if not ln.is_itc_eligible else ""),
+                )
 
-        _add_leg(
-            sys_ledgers["Input CGST"].id, "DR", quantize_money(invoice.cgst_total), "Input CGST"
-        )
-        _add_leg(
-            sys_ledgers["Input SGST"].id, "DR", quantize_money(invoice.sgst_total), "Input SGST"
-        )
-        _add_leg(
-            sys_ledgers["Input IGST"].id, "DR", quantize_money(invoice.igst_total), "Input IGST"
-        )
-        if quantize_money(invoice.cess_total) > ZERO:
+        _add_leg(sys_ledgers["Input CGST"].id, "DR", elig_cgst, "Input CGST")
+        _add_leg(sys_ledgers["Input SGST"].id, "DR", elig_sgst, "Input SGST")
+        _add_leg(sys_ledgers["Input IGST"].id, "DR", elig_igst, "Input IGST")
+        if elig_cess > ZERO:
             cess_in = await _resolve_or_create_cess_ledger(
                 db, company.id, is_input=True
             )
-            _add_leg(cess_in.id, "DR", quantize_money(invoice.cess_total), "Input Cess")
+            _add_leg(cess_in.id, "DR", elig_cess, "Input Cess")
 
         ro = quantize_money(invoice.round_off)
         if ro > ZERO:
@@ -561,15 +843,37 @@ async def _post_invoice_internal(
             quantize_money(invoice.grand_total),
             f"Payable against {invoice.invoice_number}",
         )
-        if invoice.is_rcm and quantize_money(invoice.tax_total) > ZERO:
-            _add_leg(
-                sys_ledgers["RCM Output Tax Payable"].id,
-                "CR",
-                quantize_money(invoice.tax_total),
-                "Self-assessed RCM tax payable",
-            )
+        if invoice.is_rcm:
+            # Head-wise RCM Cash liabilities (GSTR-3B 3.1(d) + electronic cash ledger).
+            for head, amt, label in (
+                ("CGST", quantize_money(invoice.cgst_total), "Self-assessed RCM CGST payable"),
+                ("SGST", quantize_money(invoice.sgst_total), "Self-assessed RCM SGST payable"),
+                ("IGST", quantize_money(invoice.igst_total), "Self-assessed RCM IGST payable"),
+                ("CESS", quantize_money(invoice.cess_total), "Self-assessed RCM Cess payable"),
+            ):
+                if amt > ZERO:
+                    rcm_lid = await _resolve_or_create_rcm_ledger(db, company.id, head=head)
+                    _add_leg(rcm_lid.id, "CR", amt, label)
 
     elif inv_type == InvoiceType.CREDIT_NOTE:
+        if invoice.original_invoice_id is None:
+            raise InvalidVoucherError(
+                "Credit Note must reference original_invoice_id (CGST Sec 34, Rule 53(1A))."
+            )
+        orig_for_cn = await db.get(Invoice, invoice.original_invoice_id)
+        if orig_for_cn is None:
+            raise ResourceNotFoundError(
+                f"Original invoice id={invoice.original_invoice_id} not found."
+            )
+        await _assert_note_value_cap(
+            db,
+            company_id=company.id,
+            original_invoice=orig_for_cn,
+            note=invoice,
+        )
+        returned_here: dict[int, Decimal] = {}
+        returned_svc_here: dict[int, Decimal] = {}
+
         for ln in invoice.lines:
             item = items_by_id.get(ln.item_id) if ln.item_id is not None else None
             ret_lid = ln.account_ledger_id or sys_ledgers["Sales Returns"].id
@@ -579,64 +883,45 @@ async def _post_invoice_internal(
                 quantize_money(ln.taxable_amount),
                 f"Sales Return ({ln.description[:40]})",
             )
+            qty_ret = quantize_money(ln.quantity)
             if item is not None and item.item_type == ItemType.GOODS.value:
                 if ln.godown_id is None:
                     raise InvalidVoucherError(
                         f"Line #{ln.line_no} ({item.sku}): godown_id is required for GOODS."
                     )
-                orig_unit_cost: Decimal | None = None
-                if invoice.original_invoice_id is not None:
-                    orig_movs = list(
-                        (
-                            await db.execute(
-                                select(StockMovement)
-                                .where(
-                                    StockMovement.company_id == company.id,
-                                    StockMovement.invoice_id == invoice.original_invoice_id,
-                                    StockMovement.item_id == item.id,
-                                    StockMovement.direction == StockDirection.OUT.value,
-                                )
-                                .order_by(StockMovement.id.asc())
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-                    if len(orig_movs) == 1:
-                        orig_unit_cost = quantize_money(orig_movs[0].unit_cost)
-                    elif len(orig_movs) > 1:
-                        tot_q = sum((quantize_money(m.quantity) for m in orig_movs), ZERO)
-                        tot_c = sum((quantize_money(m.total_cost) for m in orig_movs), ZERO)
-                        if tot_q > ZERO:
-                            orig_unit_cost = (tot_c / tot_q).quantize(
-                                MONEY_QUANT, rounding=ROUND_HALF_UP
-                            )
-                if orig_unit_cost is None:
-                    _prev_q, prev_avg = await inventory_service._get_latest_running_state(
-                        db, company.id, item.id, ln.godown_id
-                    )
-                    orig_unit_cost = (
-                        prev_avg
-                        if prev_avg > ZERO
-                        else quantize_money(item.standard_purchase_cost)
-                    )
-
-                _lot, mov = await inventory_service.receive_stock(
+                layers = await _resolve_return_layers(
                     db,
                     company_id=company.id,
-                    item=item,
-                    godown_id=ln.godown_id,
-                    qty=quantize_money(ln.quantity),
-                    unit_cost=orig_unit_cost,
-                    received_date=invoice.invoice_date,
-                    reason=MovementReason.SALES_RETURN,
-                    source_invoice_id=invoice.id,
-                    source_invoice_line_id=ln.id,
-                    batch_ref=f"RET-{invoice.invoice_number}",
-                    expiry_date=ln.expiry_date,
-                    line_no=ln.line_no,
+                    original_invoice_id=invoice.original_invoice_id,
+                    item_id=item.id,
+                    return_qty=qty_ret,
+                    exclude_invoice_id=invoice.id,
+                    already_in_this_note=returned_here.get(item.id, ZERO),
                 )
-                ret_cost = quantize_money(mov.total_cost) if mov else ZERO
+                returned_here[item.id] = quantize_money(
+                    returned_here.get(item.id, ZERO) + qty_ret
+                )
+                ret_cost = ZERO
+                for n, (lq, lc, lt) in enumerate(layers, start=1):
+                    _lot, mov = await inventory_service.receive_stock(
+                        db,
+                        company_id=company.id,
+                        item=item,
+                        godown_id=ln.godown_id,
+                        qty=lq,
+                        unit_cost=lc,
+                        received_date=invoice.invoice_date,
+                        reason=MovementReason.SALES_RETURN,
+                        source_invoice_id=invoice.id,
+                        source_invoice_line_id=ln.id,
+                        batch_ref=f"RET-{invoice.invoice_number}-{ln.line_no}-{n}",
+                        expiry_date=ln.expiry_date,
+                        line_no=ln.line_no,
+                        exact_total_cost=lt,
+                    )
+                    ret_cost = quantize_money(
+                        ret_cost + (quantize_money(mov.total_cost) if mov else ZERO)
+                    )
                 ln.line_cogs = ret_cost
                 total_cogs = quantize_money(total_cogs + ret_cost)
                 if ret_cost > ZERO:
@@ -644,21 +929,50 @@ async def _post_invoice_internal(
                     cogs_lid = item.cogs_ledger_id or sys_ledgers["Cost of Goods Sold"].id
                     _add_leg(inv_lid, "DR", ret_cost, f"Sales return stock ({item.sku})")
                     _add_leg(cogs_lid, "CR", ret_cost, f"COGS reversal ({item.sku})")
+            elif item is not None:
+                await _assert_item_return_qty_cap(
+                    db,
+                    company_id=company.id,
+                    original_invoice_id=invoice.original_invoice_id,
+                    note_type=InvoiceType.CREDIT_NOTE,
+                    item_id=item.id,
+                    return_qty=qty_ret,
+                    exclude_invoice_id=invoice.id,
+                    already_in_this_note=returned_svc_here.get(item.id, ZERO),
+                )
+                returned_svc_here[item.id] = quantize_money(
+                    returned_svc_here.get(item.id, ZERO) + qty_ret
+                )
 
-        _add_leg(
-            sys_ledgers["Output CGST"].id, "DR", quantize_money(invoice.cgst_total), "Output CGST reversal"
-        )
-        _add_leg(
-            sys_ledgers["Output SGST"].id, "DR", quantize_money(invoice.sgst_total), "Output SGST reversal"
-        )
-        _add_leg(
-            sys_ledgers["Output IGST"].id, "DR", quantize_money(invoice.igst_total), "Output IGST reversal"
-        )
-        if quantize_money(invoice.cess_total) > ZERO:
-            cess_out = await _resolve_or_create_cess_ledger(
-                db, company.id, is_input=False
+        if not invoice.is_rcm:
+            _add_leg(
+                sys_ledgers["Output CGST"].id,
+                "DR",
+                quantize_money(invoice.cgst_total),
+                "Output CGST reversal",
             )
-            _add_leg(cess_out.id, "DR", quantize_money(invoice.cess_total), "Output Cess reversal")
+            _add_leg(
+                sys_ledgers["Output SGST"].id,
+                "DR",
+                quantize_money(invoice.sgst_total),
+                "Output SGST reversal",
+            )
+            _add_leg(
+                sys_ledgers["Output IGST"].id,
+                "DR",
+                quantize_money(invoice.igst_total),
+                "Output IGST reversal",
+            )
+            if quantize_money(invoice.cess_total) > ZERO:
+                cess_out = await _resolve_or_create_cess_ledger(
+                    db, company.id, is_input=False
+                )
+                _add_leg(
+                    cess_out.id,
+                    "DR",
+                    quantize_money(invoice.cess_total),
+                    "Output Cess reversal",
+                )
 
         ro = quantize_money(invoice.round_off)
         if ro > ZERO:
@@ -674,6 +988,27 @@ async def _post_invoice_internal(
         )
 
     elif inv_type == InvoiceType.DEBIT_NOTE:
+        if invoice.original_invoice_id is None:
+            raise InvalidVoucherError(
+                "Debit Note must reference original_invoice_id (CGST Sec 34, Rule 53(1A))."
+            )
+        orig_for_dn = await db.get(Invoice, invoice.original_invoice_id)
+        if orig_for_dn is None:
+            raise ResourceNotFoundError(
+                f"Original invoice id={invoice.original_invoice_id} not found."
+            )
+        await _assert_note_value_cap(
+            db,
+            company_id=company.id,
+            original_invoice=orig_for_dn,
+            note=invoice,
+        )
+        debited_here: dict[int, Decimal] = {}
+        elig_cgst = ZERO
+        elig_sgst = ZERO
+        elig_igst = ZERO
+        elig_cess = ZERO
+
         _add_leg(
             invoice.party_ledger_id,
             "DR",
@@ -683,6 +1018,37 @@ async def _post_invoice_internal(
         for ln in invoice.lines:
             item = items_by_id.get(ln.item_id) if ln.item_id is not None else None
             taxable = quantize_money(ln.taxable_amount)
+            qty_ret = quantize_money(ln.quantity)
+            line_tax = quantize_money(
+                quantize_money(ln.cgst_amount)
+                + quantize_money(ln.sgst_amount)
+                + quantize_money(ln.igst_amount)
+                + quantize_money(ln.cess_amount)
+            )
+            if ln.is_itc_eligible:
+                elig_cgst = quantize_money(elig_cgst + quantize_money(ln.cgst_amount))
+                elig_sgst = quantize_money(elig_sgst + quantize_money(ln.sgst_amount))
+                elig_igst = quantize_money(elig_igst + quantize_money(ln.igst_amount))
+                elig_cess = quantize_money(elig_cess + quantize_money(ln.cess_amount))
+                credit_basis = taxable
+            else:
+                credit_basis = quantize_money(taxable + line_tax)
+
+            if item is not None:
+                await _assert_item_return_qty_cap(
+                    db,
+                    company_id=company.id,
+                    original_invoice_id=invoice.original_invoice_id,
+                    note_type=InvoiceType.DEBIT_NOTE,
+                    item_id=item.id,
+                    return_qty=qty_ret,
+                    exclude_invoice_id=invoice.id,
+                    already_in_this_note=debited_here.get(item.id, ZERO),
+                )
+                debited_here[item.id] = quantize_money(
+                    debited_here.get(item.id, ZERO) + qty_ret
+                )
+
             if item is not None and item.item_type == ItemType.GOODS.value:
                 if ln.godown_id is None:
                     raise InvalidVoucherError(
@@ -693,18 +1059,21 @@ async def _post_invoice_internal(
                     company_id=company.id,
                     item=item,
                     godown_id=ln.godown_id,
-                    qty=quantize_money(ln.quantity),
+                    qty=qty_ret,
                     movement_date=invoice.invoice_date,
                     reason=MovementReason.PURCHASE_RETURN,
                     invoice_id=invoice.id,
                     invoice_line_id=ln.id,
                     preferred_source_invoice_id=invoice.original_invoice_id,
+                    restrict_to_source_invoice=(
+                        item.valuation_method == ValuationMethod.FIFO.value
+                    ),
                 )
                 ln.line_cogs = depleted_cost
                 total_cogs = quantize_money(total_cogs + depleted_cost)
                 inv_lid = item.inventory_ledger_id or sys_ledgers["Stock-in-Hand"].id
                 _add_leg(inv_lid, "CR", depleted_cost, f"Purchase return stock ({item.sku})")
-                diff = quantize_money(taxable - depleted_cost)
+                diff = quantize_money(credit_basis - depleted_cost)
                 pur_lid = (
                     ln.account_ledger_id
                     or item.purchase_ledger_id
@@ -720,35 +1089,51 @@ async def _post_invoice_internal(
                     or (item.purchase_ledger_id if item else None)
                     or sys_ledgers["Purchase Account"].id
                 )
-                _add_leg(pur_lid, "CR", taxable, f"Purchase Return ({ln.description[:40]})")
+                _add_leg(
+                    pur_lid,
+                    "CR",
+                    credit_basis,
+                    f"Purchase Return ({ln.description[:40]})",
+                )
 
-        if invoice.is_rcm and quantize_money(invoice.tax_total) > ZERO:
-            _add_leg(
-                sys_ledgers["RCM Output Tax Payable"].id,
-                "DR",
-                quantize_money(invoice.tax_total),
-                "RCM liability reversal",
-            )
-        _add_leg(
-            sys_ledgers["Input CGST"].id, "CR", quantize_money(invoice.cgst_total), "Input CGST reversal"
-        )
-        _add_leg(
-            sys_ledgers["Input SGST"].id, "CR", quantize_money(invoice.sgst_total), "Input SGST reversal"
-        )
-        _add_leg(
-            sys_ledgers["Input IGST"].id, "CR", quantize_money(invoice.igst_total), "Input IGST reversal"
-        )
-        if quantize_money(invoice.cess_total) > ZERO:
+        if invoice.is_rcm:
+            for head, amt, label in (
+                ("CGST", quantize_money(invoice.cgst_total), "RCM CGST liability reversal"),
+                ("SGST", quantize_money(invoice.sgst_total), "RCM SGST liability reversal"),
+                ("IGST", quantize_money(invoice.igst_total), "RCM IGST liability reversal"),
+                ("CESS", quantize_money(invoice.cess_total), "RCM Cess liability reversal"),
+            ):
+                if amt > ZERO:
+                    rcm_lid = await _resolve_or_create_rcm_ledger(db, company.id, head=head)
+                    _add_leg(rcm_lid.id, "DR", amt, label)
+
+        _add_leg(sys_ledgers["Input CGST"].id, "CR", elig_cgst, "Input CGST reversal")
+        _add_leg(sys_ledgers["Input SGST"].id, "CR", elig_sgst, "Input SGST reversal")
+        _add_leg(sys_ledgers["Input IGST"].id, "CR", elig_igst, "Input IGST reversal")
+        if elig_cess > ZERO:
             cess_in = await _resolve_or_create_cess_ledger(
                 db, company.id, is_input=True
             )
-            _add_leg(cess_in.id, "CR", quantize_money(invoice.cess_total), "Input Cess reversal")
+            _add_leg(cess_in.id, "CR", elig_cess, "Input Cess reversal")
 
         ro = quantize_money(invoice.round_off)
         if ro > ZERO:
             _add_leg(sys_ledgers["Round Off"].id, "CR", ro, "Debit note round-off (+)")
         elif ro < ZERO:
             _add_leg(sys_ledgers["Round Off"].id, "DR", abs(ro), "Debit note round-off (-)")
+
+    # D2: Explicit service-level balance gate before touching Voucher/VoucherLine.
+    total_dr = quantize_money(
+        sum((amt for (_l, s), (amt, _n) in gl_legs.items() if s == "DR"), ZERO)
+    )
+    total_cr = quantize_money(
+        sum((amt for (_l, s), (amt, _n) in gl_legs.items() if s == "CR"), ZERO)
+    )
+    if total_dr != total_cr or total_dr == ZERO:
+        raise InvalidVoucherError(
+            f"Unbalanced auto-voucher for {invoice.invoice_number}: "
+            f"Dr {total_dr} != Cr {total_cr} (diff {quantize_money(total_dr - total_cr)})."
+        )
 
     voucher_lines: list[VoucherLine] = []
     for (ledger_id, side), (amt, notes) in gl_legs.items():
@@ -792,7 +1177,7 @@ async def _post_invoice_internal(
         .values(voucher_id=voucher.id)
     )
 
-    invoice.voucher_id = voucher.id
+    invoice.voucher = voucher
     invoice.total_cogs = quantize_money(total_cogs)
     invoice.status = InvoiceStatus.POSTED.value
     await db.flush()
@@ -805,315 +1190,433 @@ async def create_invoice(
     company_id: int | None = None,
 ) -> InvoiceDetailRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
+    fy: FiscalYear | None = None
+    invoice_number = ""
+    try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
 
-    fy = await _fy_for_date(db, company.id, payload.invoice_date)
-    if fy is None:
-        raise InvalidVoucherError(
-            f"Invoice date {payload.invoice_date.isoformat()} does not fall within any configured Fiscal Year."
-        )
-    _assert_period_open(fy, payload.invoice_date)
+        fy = await _fy_for_date(db, company.id, payload.invoice_date)
+        if fy is None:
+            raise InvalidVoucherError(
+                f"Invoice date {payload.invoice_date.isoformat()} does not fall within any configured Fiscal Year."
+            )
+        _assert_period_open(fy, payload.invoice_date)
 
-    party = await db.get(Ledger, payload.party_ledger_id)
-    if party is None or party.company_id != company.id or not party.is_active:
-        raise ResourceNotFoundError(
-            f"Party ledger id={payload.party_ledger_id} not found or inactive."
-        )
-
-    if payload.original_invoice_id is not None:
-        orig = await db.get(Invoice, payload.original_invoice_id)
-        if orig is None or orig.company_id != company.id:
+        party = await db.get(Ledger, payload.party_ledger_id)
+        if party is None or party.company_id != company.id or not party.is_active:
             raise ResourceNotFoundError(
-                f"Original invoice id={payload.original_invoice_id} not found."
-            )
-        if orig.status != InvoiceStatus.POSTED.value:
-            raise InvalidVoucherError(
-                "Original invoice referenced by Credit/Debit Note must be POSTED."
-            )
-        if payload.invoice_type == InvoiceType.CREDIT_NOTE and orig.invoice_type != InvoiceType.SALES.value:
-            raise InvalidVoucherError(
-                "Credit Note original_invoice_id must reference a POSTED SALES invoice."
-            )
-        if payload.invoice_type == InvoiceType.DEBIT_NOTE and orig.invoice_type != InvoiceType.PURCHASE.value:
-            raise InvalidVoucherError(
-                "Debit Note original_invoice_id must reference a POSTED PURCHASE invoice."
+                f"Party ledger id={payload.party_ledger_id} not found or inactive."
             )
 
-    pos = (
-        payload.place_of_supply.strip()
-        if payload.place_of_supply and payload.place_of_supply.strip()
-        else (
-            "96"
-            if payload.supply_type in (SupplyType.EXPORT_LUT, SupplyType.EXPORT_WPAY)
-            else (party.party_state_code or company.state_code)
+        orig: Invoice | None = None
+        if (
+            payload.invoice_type in (InvoiceType.CREDIT_NOTE, InvoiceType.DEBIT_NOTE)
+            and payload.original_invoice_id is None
+        ):
+            raise InvalidVoucherError(
+                "Credit/Debit Note must reference original_invoice_id (CGST Sec 34, Rule 53(1A))."
+            )
+        if payload.original_invoice_id is not None:
+            orig = await db.get(Invoice, payload.original_invoice_id)
+            if orig is None or orig.company_id != company.id:
+                raise ResourceNotFoundError(
+                    f"Original invoice id={payload.original_invoice_id} not found."
+                )
+            if orig.status != InvoiceStatus.POSTED.value:
+                raise InvalidVoucherError(
+                    "Original invoice referenced by Credit/Debit Note must be POSTED."
+                )
+            if (
+                payload.invoice_type == InvoiceType.CREDIT_NOTE
+                and orig.invoice_type != InvoiceType.SALES.value
+            ):
+                raise InvalidVoucherError(
+                    "Credit Note original_invoice_id must reference a POSTED SALES invoice."
+                )
+            if (
+                payload.invoice_type == InvoiceType.DEBIT_NOTE
+                and orig.invoice_type != InvoiceType.PURCHASE.value
+            ):
+                raise InvalidVoucherError(
+                    "Debit Note original_invoice_id must reference a POSTED PURCHASE invoice."
+                )
+            if orig.party_ledger_id != party.id:
+                raise InvalidVoucherError(
+                    "Credit/Debit Note party must match the original invoice party."
+                )
+
+        is_inward = payload.invoice_type in (
+            InvoiceType.PURCHASE,
+            InvoiceType.DEBIT_NOTE,
         )
-    )
-    if pos not in VALID_POS_CODES:
-        raise InvalidVoucherError(f"Invalid place_of_supply '{pos}'.")
-
-    due_date = payload.due_date
-    if due_date is None and party.credit_days > 0:
-        due_date = payload.invoice_date + timedelta(days=party.credit_days)
-
-    # Pre-fetch items, godowns, slabs, override ledgers
-    default_godown = (
-        await db.execute(
-            select(Godown)
-            .where(Godown.company_id == company.id, Godown.is_active.is_(True))
-            .order_by(Godown.is_default.desc(), Godown.id.asc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    item_ids = {ln.item_id for ln in payload.lines if ln.item_id is not None}
-    items_by_id: dict[int, InventoryItem] = {}
-    if item_ids:
-        item_rows = (
-            await db.execute(
-                select(InventoryItem)
-                .options(
-                    selectinload(InventoryItem.unit),
-                    selectinload(InventoryItem.hsn_sac),
-                    selectinload(InventoryItem.default_tax_slab),
-                )
-                .where(
-                    InventoryItem.company_id == company.id,
-                    InventoryItem.is_active.is_(True),
-                    InventoryItem.id.in_(item_ids),
-                )
+        if is_inward and payload.supply_type in (
+            SupplyType.EXPORT_LUT,
+            SupplyType.EXPORT_WPAY,
+        ):
+            raise InvalidVoucherError(
+                f"{payload.supply_type.value} is only valid for outward supplies (SALES / CREDIT_NOTE)."
             )
-        ).scalars().all()
-        items_by_id = {i.id: i for i in item_rows}
-
-    godown_ids = {ln.godown_id for ln in payload.lines if ln.godown_id is not None}
-    godowns_by_id: dict[int, Godown] = {}
-    if godown_ids:
-        g_rows = (
-            await db.execute(
-                select(Godown).where(
-                    Godown.company_id == company.id,
-                    Godown.is_active.is_(True),
-                    Godown.id.in_(godown_ids),
+        orig_lines: list[InvoiceLine] = []
+        if orig is not None:
+            if payload.invoice_date < orig.invoice_date:
+                raise InvalidVoucherError(
+                    f"{payload.invoice_type.value} date ({payload.invoice_date.isoformat()}) "
+                    f"cannot precede original invoice date ({orig.invoice_date.isoformat()})."
                 )
-            )
-        ).scalars().all()
-        godowns_by_id = {g.id: g for g in g_rows}
-
-    slab_ids = {ln.tax_slab_id for ln in payload.lines if ln.tax_slab_id is not None}
-    slabs_by_id: dict[int, GstTaxSlab] = {}
-    if slab_ids:
-        s_rows = (
-            await db.execute(
-                select(GstTaxSlab).where(
-                    GstTaxSlab.company_id == company.id,
-                    GstTaxSlab.id.in_(slab_ids),
-                )
-            )
-        ).scalars().all()
-        slabs_by_id = {s.id: s for s in s_rows}
-
-    acct_ledger_ids = {
-        ln.account_ledger_id for ln in payload.lines if ln.account_ledger_id is not None
-    }
-    if acct_ledger_ids:
-        found_lids = set(
-            (
-                await db.execute(
-                    select(Ledger.id).where(
-                        Ledger.company_id == company.id,
-                        Ledger.is_active.is_(True),
-                        Ledger.id.in_(acct_ledger_ids),
+            orig_lines = list(
+                (
+                    await db.execute(
+                        select(InvoiceLine).where(InvoiceLine.invoice_id == orig.id)
                     )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
+        party_state = party.party_state_code or (
+            party.party_gstin[:2] if party.party_gstin else None
         )
-        missing_lids = acct_ledger_ids - found_lids
-        if missing_lids:
-            raise ResourceNotFoundError(
-                f"Account ledger(s) not found or inactive: {sorted(missing_lids)}"
+        explicit_pos = (
+            payload.place_of_supply.strip()
+            if payload.place_of_supply and payload.place_of_supply.strip()
+            else None
+        )
+
+        if orig is not None:
+            if (
+                payload.supply_type.value != orig.supply_type
+                or bool(payload.is_rcm) != bool(orig.is_rcm)
+            ):
+                raise InvalidVoucherError(
+                    "Credit/Debit Note must keep the original invoice supply_type and is_rcm."
+                )
+            if explicit_pos is not None and explicit_pos != orig.place_of_supply:
+                raise InvalidVoucherError(
+                    "Credit/Debit Note place_of_supply must match the original invoice."
+                )
+            origin_state, pos = orig.origin_state_code, orig.place_of_supply
+        elif is_inward:
+            origin_state = party_state or company.state_code
+            pos = explicit_pos or company.state_code
+        else:
+            origin_state = company.state_code
+            pos = explicit_pos or (
+                "96"
+                if payload.supply_type in (SupplyType.EXPORT_LUT, SupplyType.EXPORT_WPAY)
+                else (party_state or company.state_code)
             )
+        if pos not in VALID_POS_CODES:
+            raise InvalidVoucherError(f"Invalid place_of_supply '{pos}'.")
 
-    calc_inputs: list[GstLineInput] = []
-    resolved_meta: list[dict] = []
+        due_date = payload.due_date
+        if due_date is None and party.credit_days > 0:
+            due_date = payload.invoice_date + timedelta(days=party.credit_days)
 
-    for idx, ln_in in enumerate(payload.lines, start=1):
-        item: InventoryItem | None = None
-        if ln_in.item_id is not None:
-            item = items_by_id.get(ln_in.item_id)
-            if item is None:
+        default_godown = (
+            await db.execute(
+                select(Godown)
+                .where(Godown.company_id == company.id, Godown.is_active.is_(True))
+                .order_by(Godown.is_default.desc(), Godown.id.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+        item_ids = {ln.item_id for ln in payload.lines if ln.item_id is not None}
+        items_by_id: dict[int, InventoryItem] = {}
+        if item_ids:
+            item_rows = (
+                await db.execute(
+                    select(InventoryItem)
+                    .options(
+                        selectinload(InventoryItem.unit),
+                        selectinload(InventoryItem.hsn_sac),
+                        selectinload(InventoryItem.default_tax_slab),
+                    )
+                    .where(
+                        InventoryItem.company_id == company.id,
+                        InventoryItem.is_active.is_(True),
+                        InventoryItem.id.in_(item_ids),
+                    )
+                )
+            ).scalars().all()
+            items_by_id = {i.id: i for i in item_rows}
+
+        godown_ids = {ln.godown_id for ln in payload.lines if ln.godown_id is not None}
+        godowns_by_id: dict[int, Godown] = {}
+        if godown_ids:
+            g_rows = (
+                await db.execute(
+                    select(Godown).where(
+                        Godown.company_id == company.id,
+                        Godown.is_active.is_(True),
+                        Godown.id.in_(godown_ids),
+                    )
+                )
+            ).scalars().all()
+            godowns_by_id = {g.id: g for g in g_rows}
+
+        slab_ids = {
+            ln.tax_slab_id for ln in payload.lines if ln.tax_slab_id is not None
+        }
+        slabs_by_id: dict[int, GstTaxSlab] = {}
+        if slab_ids:
+            s_rows = (
+                await db.execute(
+                    select(GstTaxSlab).where(
+                        GstTaxSlab.company_id == company.id,
+                        GstTaxSlab.id.in_(slab_ids),
+                    )
+                )
+            ).scalars().all()
+            slabs_by_id = {s.id: s for s in s_rows}
+
+        acct_ledger_ids = {
+            ln.account_ledger_id
+            for ln in payload.lines
+            if ln.account_ledger_id is not None
+        }
+        if acct_ledger_ids:
+            found_lids = set(
+                (
+                    await db.execute(
+                        select(Ledger.id).where(
+                            Ledger.company_id == company.id,
+                            Ledger.is_active.is_(True),
+                            Ledger.id.in_(acct_ledger_ids),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            missing_lids = acct_ledger_ids - found_lids
+            if missing_lids:
                 raise ResourceNotFoundError(
-                    f"Line #{idx}: InventoryItem id={ln_in.item_id} not found or inactive."
+                    f"Account ledger(s) not found or inactive: {sorted(missing_lids)}"
                 )
 
-        eff_godown_id: int | None = None
-        if item is not None and item.item_type == ItemType.GOODS.value:
-            if ln_in.godown_id is not None:
-                gd = godowns_by_id.get(ln_in.godown_id)
-                if gd is None:
+        calc_inputs: list[GstLineInput] = []
+        resolved_meta: list[dict] = []
+
+        for idx, ln_in in enumerate(payload.lines, start=1):
+            item: InventoryItem | None = None
+            if ln_in.item_id is not None:
+                item = items_by_id.get(ln_in.item_id)
+                if item is None:
                     raise ResourceNotFoundError(
-                        f"Line #{idx}: Godown id={ln_in.godown_id} not found or inactive."
+                        f"Line #{idx}: InventoryItem id={ln_in.item_id} not found or inactive."
+                    )
+
+            eff_godown_id: int | None = None
+            if item is not None and item.item_type == ItemType.GOODS.value:
+                if ln_in.godown_id is not None:
+                    gd = godowns_by_id.get(ln_in.godown_id)
+                    if gd is None:
+                        raise ResourceNotFoundError(
+                            f"Line #{idx}: Godown id={ln_in.godown_id} not found or inactive."
+                        )
+                elif payload.invoice_type == InvoiceType.DEBIT_NOTE and orig is not None:
+                    matched_gids = {
+                        ol.godown_id
+                        for ol in orig_lines
+                        if ol.item_id == item.id and ol.godown_id is not None
+                    }
+                    if len(matched_gids) > 1:
+                        raise InvalidVoucherError(
+                            f"Line #{idx} ({item.sku}): original Purchase has multiple godowns; "
+                            "specify godown_id on Debit Note line."
+                        )
+                    if len(matched_gids) == 1:
+                        only_gid = next(iter(matched_gids))
+                        gd = godowns_by_id.get(only_gid) or await db.get(
+                            Godown, only_gid
+                        )
+                        if gd is None or gd.company_id != company.id or not gd.is_active:
+                            raise ResourceNotFoundError(
+                                f"Line #{idx}: Original purchase Godown id={only_gid} not found or inactive."
+                            )
+                    elif default_godown is not None:
+                        gd = default_godown
+                    else:
+                        raise InvalidVoucherError(
+                            f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
+                        )
+                elif default_godown is not None:
+                    gd = default_godown
+                else:
+                    raise InvalidVoucherError(
+                        f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
+                    )
+                if gd.state_code and gd.state_code.strip() != company.state_code:
+                    raise InvalidVoucherError(
+                        f"Line #{idx}: Godown '{gd.code}' state '{gd.state_code}' differs from company "
+                        f"state '{company.state_code}'; multi-GSTIN branches require separate registrations."
                     )
                 eff_godown_id = gd.id
-            elif default_godown is not None:
-                eff_godown_id = default_godown.id
-            else:
-                raise InvalidVoucherError(
-                    f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
-                )
 
-        slab: GstTaxSlab | None = None
-        if ln_in.tax_slab_id is not None:
-            slab = slabs_by_id.get(ln_in.tax_slab_id)
-            if slab is None:
-                raise ResourceNotFoundError(
-                    f"Line #{idx}: GstTaxSlab id={ln_in.tax_slab_id} not found."
-                )
-        elif item is not None and item.default_tax_slab is not None:
-            slab = item.default_tax_slab
+            slab: GstTaxSlab | None = None
+            if ln_in.tax_slab_id is not None:
+                slab = slabs_by_id.get(ln_in.tax_slab_id)
+                if slab is None:
+                    raise ResourceNotFoundError(
+                        f"Line #{idx}: GstTaxSlab id={ln_in.tax_slab_id} not found."
+                    )
+            elif item is not None and item.default_tax_slab is not None:
+                slab = item.default_tax_slab
 
-        desc = (
-            ln_in.description.strip()
-            if ln_in.description and ln_in.description.strip()
-            else (item.name if item else "")
-        )
-        if not desc:
-            raise InvalidVoucherError(f"Line #{idx}: description is required.")
-
-        hsn_code = (
-            ln_in.hsn_sac_code.strip().upper()
-            if ln_in.hsn_sac_code and ln_in.hsn_sac_code.strip()
-            else (item.hsn_sac.code if item and item.hsn_sac else None)
-        )
-        uqc = (
-            ln_in.uqc_code.strip().upper()
-            if ln_in.uqc_code and ln_in.uqc_code.strip()
-            else (item.unit.uqc_code if item else "NOS")
-        )
-
-        calc_inputs.append(
-            GstLineInput(
-                quantity=ln_in.quantity,
-                unit_price=ln_in.unit_price,
-                discount_pct=ln_in.discount_pct,
-                discount_amount=ln_in.discount_amount,
-                slab_cgst_rate=slab.cgst_rate if slab else ZERO,
-                slab_sgst_rate=slab.sgst_rate if slab else ZERO,
-                slab_igst_rate=slab.igst_rate if slab else ZERO,
-                slab_cess_rate=slab.cess_rate if slab else ZERO,
-                hsn_sac_code=hsn_code,
+            desc = (
+                ln_in.description.strip()
+                if ln_in.description and ln_in.description.strip()
+                else (item.name if item else "")
             )
+            if not desc:
+                raise InvalidVoucherError(f"Line #{idx}: description is required.")
+
+            hsn_code = (
+                ln_in.hsn_sac_code.strip().upper()
+                if ln_in.hsn_sac_code and ln_in.hsn_sac_code.strip()
+                else (item.hsn_sac.code if item and item.hsn_sac else None)
+            )
+            uqc = (
+                ln_in.uqc_code.strip().upper()
+                if ln_in.uqc_code and ln_in.uqc_code.strip()
+                else (item.unit.uqc_code if item else "NOS")
+            )
+
+            calc_inputs.append(
+                GstLineInput(
+                    quantity=ln_in.quantity,
+                    unit_price=ln_in.unit_price,
+                    discount_pct=ln_in.discount_pct,
+                    discount_amount=ln_in.discount_amount,
+                    slab_cgst_rate=slab.cgst_rate if slab else ZERO,
+                    slab_sgst_rate=slab.sgst_rate if slab else ZERO,
+                    slab_igst_rate=slab.igst_rate if slab else ZERO,
+                    slab_cess_rate=slab.cess_rate if slab else ZERO,
+                    hsn_sac_code=hsn_code,
+                )
+            )
+            resolved_meta.append(
+                {
+                    "line_no": idx,
+                    "item_id": item.id if item else None,
+                    "godown_id": eff_godown_id,
+                    "account_ledger_id": ln_in.account_ledger_id,
+                    "description": desc,
+                    "hsn_sac_code": hsn_code,
+                    "uqc_code": uqc,
+                    "tax_slab_id": slab.id if slab else None,
+                    "is_itc_eligible": (
+                        bool(ln_in.is_itc_eligible)
+                        if payload.invoice_type
+                        in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
+                        else True
+                    ),
+                    "batch_ref": ln_in.batch_ref.strip() if ln_in.batch_ref else None,
+                    "expiry_date": ln_in.expiry_date,
+                }
+            )
+
+        gst_res = calculate_gst_invoice(
+            lines=calc_inputs,
+            origin_state_code=origin_state,
+            place_of_supply=pos,
+            supply_type=payload.supply_type.value,
+            is_rcm=payload.is_rcm,
+            enable_round_off=payload.enable_round_off,
         )
-        resolved_meta.append(
-            {
-                "line_no": idx,
-                "item_id": item.id if item else None,
-                "godown_id": eff_godown_id,
-                "account_ledger_id": ln_in.account_ledger_id,
-                "description": desc,
-                "hsn_sac_code": hsn_code,
-                "uqc_code": uqc,
-                "tax_slab_id": slab.id if slab else None,
-                "batch_ref": ln_in.batch_ref.strip() if ln_in.batch_ref else None,
-                "expiry_date": ln_in.expiry_date,
-            }
+
+        invoice_number = await _next_invoice_number(
+            db, company.id, fy, payload.invoice_type
         )
+        if len(invoice_number) > 16:
+            raise InvalidVoucherError(
+                f"Invoice number '{invoice_number}' exceeds 16 chars (CGST Rule 46(b))."
+            )
 
-    gst_res = calculate_gst_invoice(
-        lines=calc_inputs,
-        origin_state_code=company.state_code,
-        place_of_supply=pos,
-        supply_type=payload.supply_type.value,
-        is_rcm=payload.is_rcm,
-        enable_round_off=payload.enable_round_off,
-    )
+        orm_lines = [
+            InvoiceLine(
+                line_no=meta["line_no"],
+                item_id=meta["item_id"],
+                godown_id=meta["godown_id"],
+                account_ledger_id=meta["account_ledger_id"],
+                description=meta["description"],
+                hsn_sac_code=meta["hsn_sac_code"],
+                uqc_code=meta["uqc_code"],
+                quantity=calc.quantity,
+                unit_price=calc.unit_price,
+                discount_pct=calc.discount_pct,
+                discount_amount=calc.discount_amount,
+                taxable_amount=calc.taxable_amount,
+                tax_slab_id=meta["tax_slab_id"],
+                cgst_rate=calc.cgst_rate,
+                sgst_rate=calc.sgst_rate,
+                igst_rate=calc.igst_rate,
+                cess_rate=calc.cess_rate,
+                cgst_amount=calc.cgst_amount,
+                sgst_amount=calc.sgst_amount,
+                igst_amount=calc.igst_amount,
+                cess_amount=calc.cess_amount,
+                line_total=calc.line_total,
+                line_cogs=ZERO,
+                is_itc_eligible=meta["is_itc_eligible"],
+                batch_ref=meta["batch_ref"],
+                expiry_date=meta["expiry_date"],
+            )
+            for meta, calc in zip(resolved_meta, gst_res.lines, strict=True)
+        ]
 
-    invoice_number = await _next_invoice_number(
-        db, company.id, fy, payload.invoice_type
-    )
-
-    orm_lines = [
-        InvoiceLine(
-            line_no=meta["line_no"],
-            item_id=meta["item_id"],
-            godown_id=meta["godown_id"],
-            account_ledger_id=meta["account_ledger_id"],
-            description=meta["description"],
-            hsn_sac_code=meta["hsn_sac_code"],
-            uqc_code=meta["uqc_code"],
-            quantity=calc.quantity,
-            unit_price=calc.unit_price,
-            discount_pct=calc.discount_pct,
-            discount_amount=calc.discount_amount,
-            taxable_amount=calc.taxable_amount,
-            tax_slab_id=meta["tax_slab_id"],
-            cgst_rate=calc.cgst_rate,
-            sgst_rate=calc.sgst_rate,
-            igst_rate=calc.igst_rate,
-            cess_rate=calc.cess_rate,
-            cgst_amount=calc.cgst_amount,
-            sgst_amount=calc.sgst_amount,
-            igst_amount=calc.igst_amount,
-            cess_amount=calc.cess_amount,
-            line_total=calc.line_total,
-            line_cogs=ZERO,
-            batch_ref=meta["batch_ref"],
-            expiry_date=meta["expiry_date"],
+        invoice = Invoice(
+            company_id=company.id,
+            fiscal_year_id=fy.id,
+            voucher_id=None,
+            invoice_number=invoice_number,
+            invoice_type=payload.invoice_type.value,
+            supply_type=payload.supply_type.value,
+            invoice_date=payload.invoice_date,
+            due_date=due_date,
+            party_ledger_id=party.id,
+            party_name_snapshot=party.name,
+            party_gstin_snapshot=party.party_gstin,
+            party_state_code_snapshot=party.party_state_code,
+            origin_state_code=origin_state,
+            place_of_supply=pos,
+            is_inter_state=gst_res.is_inter_state,
+            is_rcm=payload.is_rcm,
+            original_invoice_id=payload.original_invoice_id,
+            supplier_invoice_no=(
+                payload.supplier_invoice_no.strip()
+                if payload.supplier_invoice_no and payload.supplier_invoice_no.strip()
+                else None
+            ),
+            supplier_invoice_date=payload.supplier_invoice_date,
+            subtotal=gst_res.subtotal,
+            total_discount=gst_res.total_discount,
+            taxable_total=gst_res.taxable_total,
+            cgst_total=gst_res.cgst_total,
+            sgst_total=gst_res.sgst_total,
+            igst_total=gst_res.igst_total,
+            cess_total=gst_res.cess_total,
+            tax_total=gst_res.tax_total,
+            round_off=gst_res.round_off,
+            grand_total=gst_res.grand_total,
+            total_cogs=ZERO,
+            status=InvoiceStatus.DRAFT.value,
+            narration=payload.narration.strip(),
+            lines=orm_lines,
         )
-        for meta, calc in zip(resolved_meta, gst_res.lines, strict=True)
-    ]
-
-    invoice = Invoice(
-        company_id=company.id,
-        fiscal_year_id=fy.id,
-        voucher_id=None,
-        invoice_number=invoice_number,
-        invoice_type=payload.invoice_type.value,
-        supply_type=payload.supply_type.value,
-        invoice_date=payload.invoice_date,
-        due_date=due_date,
-        party_ledger_id=party.id,
-        party_name_snapshot=party.name,
-        party_gstin_snapshot=party.party_gstin,
-        party_state_code_snapshot=party.party_state_code,
-        origin_state_code=company.state_code,
-        place_of_supply=pos,
-        is_inter_state=gst_res.is_inter_state,
-        is_rcm=payload.is_rcm,
-        original_invoice_id=payload.original_invoice_id,
-        supplier_invoice_no=(
-            payload.supplier_invoice_no.strip()
-            if payload.supplier_invoice_no and payload.supplier_invoice_no.strip()
-            else None
-        ),
-        supplier_invoice_date=payload.supplier_invoice_date,
-        subtotal=gst_res.subtotal,
-        total_discount=gst_res.total_discount,
-        taxable_total=gst_res.taxable_total,
-        cgst_total=gst_res.cgst_total,
-        sgst_total=gst_res.sgst_total,
-        igst_total=gst_res.igst_total,
-        cess_total=gst_res.cess_total,
-        tax_total=gst_res.tax_total,
-        round_off=gst_res.round_off,
-        grand_total=gst_res.grand_total,
-        total_cogs=ZERO,
-        status=InvoiceStatus.DRAFT.value,
-        narration=payload.narration.strip(),
-        lines=orm_lines,
-    )
-    db.add(invoice)
-
-    try:
+        db.add(invoice)
         await db.flush()
         if payload.status == InvoiceStatus.POSTED:
             await _post_invoice_internal(db, company=company, fy=fy, invoice=invoice)
+        invoice_pk = invoice.id
+        company_pk = company.id
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise _map_integrity_error(exc, invoice_number, fy) from exc
+        if fy is not None:
+            raise _map_integrity_error(exc, invoice_number, fy) from exc
+        raise
     except OperationalError as exc:
         await db.rollback()
         if _is_sqlite_busy(exc):
@@ -1125,7 +1628,7 @@ async def create_invoice(
         await db.rollback()
         raise
 
-    loaded, comp, prt = await _load_invoice_detail(db, company.id, invoice.id)
+    loaded, comp, prt = await _load_invoice_detail(db, company_pk, invoice_pk)
     return _serialize_invoice_detail(loaded, comp, prt)
 
 
@@ -1212,27 +1715,40 @@ async def post_draft_invoice(
     db: AsyncSession, invoice_id: int, *, company_id: int | None = None
 ) -> InvoiceDetailRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
-
-    invoice, comp, party = await _load_invoice_detail(db, company.id, invoice_id)
-    if invoice.status == InvoiceStatus.POSTED.value:
-        raise InvalidVoucherError(f"Invoice {invoice.invoice_number} is already POSTED.")
-    if invoice.status == InvoiceStatus.CANCELLED.value:
-        raise InvoiceAlreadyCancelledError(
-            f"Invoice {invoice.invoice_number} is CANCELLED and cannot be posted."
-        )
-
-    fy = await db.get(FiscalYear, invoice.fiscal_year_id)
-    if fy is None:
-        raise ResourceNotFoundError(f"FiscalYear id={invoice.fiscal_year_id} not found.")
-
+    fy: FiscalYear | None = None
+    inv_number = ""
     try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        invoice, comp, _party = await _load_invoice_detail(db, company.id, invoice_id)
+        inv_number = invoice.invoice_number
+        if invoice.status == InvoiceStatus.POSTED.value:
+            raise InvalidVoucherError(f"Invoice {invoice.invoice_number} is already POSTED.")
+        if invoice.status == InvoiceStatus.CANCELLED.value:
+            raise InvoiceAlreadyCancelledError(
+                f"Invoice {invoice.invoice_number} is CANCELLED and cannot be posted."
+            )
+
+        fy = await db.get(FiscalYear, invoice.fiscal_year_id)
+        if fy is None:
+            raise ResourceNotFoundError(f"FiscalYear id={invoice.fiscal_year_id} not found.")
+        if invoice.original_invoice_id is not None:
+            orig = await db.get(Invoice, invoice.original_invoice_id)
+            if orig is None or orig.status != InvoiceStatus.POSTED.value:
+                raise InvalidVoucherError(
+                    "Original invoice referenced by Credit/Debit Note must be POSTED."
+                )
+
         await _post_invoice_internal(db, company=comp, fy=fy, invoice=invoice)
+        invoice_pk = invoice.id
+        company_pk = company.id
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise _map_integrity_error(exc, invoice.invoice_number, fy) from exc
+        if fy is not None:
+            raise _map_integrity_error(exc, inv_number, fy) from exc
+        raise
     except OperationalError as exc:
         await db.rollback()
         if _is_sqlite_busy(exc):
@@ -1244,7 +1760,7 @@ async def post_draft_invoice(
         await db.rollback()
         raise
 
-    loaded, comp, prt = await _load_invoice_detail(db, company.id, invoice.id)
+    loaded, comp, prt = await _load_invoice_detail(db, company_pk, invoice_pk)
     return _serialize_invoice_detail(loaded, comp, prt)
 
 
@@ -1256,57 +1772,72 @@ async def cancel_invoice(
     company_id: int | None = None,
 ) -> InvoiceDetailRead:
     await begin_write_transaction(db)
-    company = await _get_company(db, company_id)
-    await _acquire_company_write_lock(db, company.id)
-
-    invoice, comp, party = await _load_invoice_detail(db, company.id, invoice_id)
-    if invoice.status == InvoiceStatus.CANCELLED.value:
-        raise InvoiceAlreadyCancelledError(
-            f"Invoice {invoice.invoice_number} is already CANCELLED."
-        )
-
-    fy = await db.get(FiscalYear, invoice.fiscal_year_id)
-    if fy is None:
-        raise ResourceNotFoundError(f"FiscalYear id={invoice.fiscal_year_id} not found.")
-    _assert_period_open(fy, invoice.invoice_date)
-
-    reason_clean = payload.reason.strip()
-    if invoice.status == InvoiceStatus.DRAFT.value:
-        invoice.status = InvoiceStatus.CANCELLED.value
-        invoice.cancelled_at = _utc_now()
-        invoice.cancellation_reason = reason_clean
-        await db.commit()
-        loaded, comp, prt = await _load_invoice_detail(db, company.id, invoice.id)
-        return _serialize_invoice_detail(loaded, comp, prt)
-
     try:
-        if invoice.invoice_type in (
-            InvoiceType.PURCHASE.value,
-            InvoiceType.CREDIT_NOTE.value,
-        ):
-            await inventory_service.reverse_inward_invoice_lots(
-                db,
-                company_id=company.id,
-                invoice_id=invoice.id,
-                reversal_date=invoice.invoice_date,
-                voucher_id=invoice.voucher_id,
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        invoice, _comp, _party = await _load_invoice_detail(db, company.id, invoice_id)
+        if invoice.status == InvoiceStatus.CANCELLED.value:
+            raise InvoiceAlreadyCancelledError(
+                f"Invoice {invoice.invoice_number} is already CANCELLED."
             )
+
+        # D11: Block cancelling an invoice while POSTED Credit/Debit Notes reference it.
+        dependents = (
+            await db.execute(
+                select(Invoice.invoice_number).where(
+                    Invoice.company_id == company.id,
+                    Invoice.original_invoice_id == invoice.id,
+                    Invoice.status == InvoiceStatus.POSTED.value,
+                )
+            )
+        ).scalars().all()
+        if dependents:
+            raise InvalidVoucherError(
+                f"Cancel dependent Credit/Debit Notes first: {', '.join(dependents)}."
+            )
+
+        fy = await db.get(FiscalYear, invoice.fiscal_year_id)
+        if fy is None:
+            raise ResourceNotFoundError(f"FiscalYear id={invoice.fiscal_year_id} not found.")
+        _assert_period_open(fy, invoice.invoice_date)
+
+        invoice_pk = invoice.id
+        company_pk = company.id
+        reason_clean = payload.reason.strip()
+        if invoice.status == InvoiceStatus.DRAFT.value:
+            invoice.status = InvoiceStatus.CANCELLED.value
+            invoice.cancelled_at = _utc_now()
+            invoice.cancellation_reason = reason_clean
+            await db.commit()
         else:
-            await inventory_service.reverse_outward_invoice_movements(
-                db,
-                company_id=company.id,
-                invoice_id=invoice.id,
-                reversal_date=invoice.invoice_date,
-                voucher_id=invoice.voucher_id,
-            )
+            if invoice.invoice_type in (
+                InvoiceType.PURCHASE.value,
+                InvoiceType.CREDIT_NOTE.value,
+            ):
+                await inventory_service.reverse_inward_invoice_lots(
+                    db,
+                    company_id=company.id,
+                    invoice_id=invoice.id,
+                    reversal_date=invoice.invoice_date,
+                    voucher_id=invoice.voucher_id,
+                )
+            else:
+                await inventory_service.reverse_outward_invoice_movements(
+                    db,
+                    company_id=company.id,
+                    invoice_id=invoice.id,
+                    reversal_date=invoice.invoice_date,
+                    voucher_id=invoice.voucher_id,
+                )
 
-        if invoice.voucher is not None:
-            invoice.voucher.status = VoucherStatus.CANCELLED.value
+            if invoice.voucher is not None:
+                invoice.voucher.status = VoucherStatus.CANCELLED.value
 
-        invoice.status = InvoiceStatus.CANCELLED.value
-        invoice.cancelled_at = _utc_now()
-        invoice.cancellation_reason = reason_clean
-        await db.commit()
+            invoice.status = InvoiceStatus.CANCELLED.value
+            invoice.cancelled_at = _utc_now()
+            invoice.cancellation_reason = reason_clean
+            await db.commit()
     except OperationalError as exc:
         await db.rollback()
         if _is_sqlite_busy(exc):
@@ -1318,5 +1849,5 @@ async def cancel_invoice(
         await db.rollback()
         raise
 
-    loaded, comp, prt = await _load_invoice_detail(db, company.id, invoice.id)
+    loaded, comp, prt = await _load_invoice_detail(db, company_pk, invoice_pk)
     return _serialize_invoice_detail(loaded, comp, prt)

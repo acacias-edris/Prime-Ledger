@@ -180,6 +180,7 @@ class StockMovementRead(BaseModel):
     total_cost: MoneyStr
     running_qty: MoneyStr
     running_avg_cost: MoneyStr
+    running_value: MoneyStr = ZERO
     created_at: datetime
 
 

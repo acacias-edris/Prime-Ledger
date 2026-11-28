@@ -29,8 +29,8 @@ class GstTaxSlabCreate(BaseModel):
         ):
             if val < ZERO or val > hundred:
                 raise ValueError(f"{label} must be between 0.0000 and 100.0000.")
-        if self.cgst_rate + self.sgst_rate != self.igst_rate:
-            raise ValueError("cgst_rate + sgst_rate must equal igst_rate.")
+        if self.cgst_rate != self.sgst_rate or self.cgst_rate + self.sgst_rate != self.igst_rate:
+            raise ValueError("cgst_rate must equal sgst_rate and cgst_rate + sgst_rate must equal igst_rate.")
         return self
 
 
@@ -102,6 +102,8 @@ class GstPreviewLineRequest(BaseModel):
             raise ValueError("discount_pct must be between 0 and 100.")
         if self.discount_amount < ZERO:
             raise ValueError("discount_amount must be >= 0.")
+        if self.discount_pct > ZERO and self.discount_amount > ZERO:
+            raise ValueError("Provide either discount_pct or discount_amount, not both.")
         return self
 
 

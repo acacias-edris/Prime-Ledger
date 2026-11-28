@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.core.money import ZERO, quantize_money
+from app.models.banking import BankAccount, CsvPreset
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
 from app.models.inventory import Godown, InventoryItem, ItemType, UnitOfMeasure, ValuationMethod
@@ -297,6 +298,10 @@ M3_LEDGERS: list[
     ("2132", "Output SGST", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
     ("2133", "Output IGST", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
     ("2134", "RCM Output Tax Payable", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2136", "Output CGST (RCM Cash)", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2137", "Output SGST (RCM Cash)", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2138", "Output IGST (RCM Cash)", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2139", "Output Cess (RCM Cash)", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
     ("5301", "Round Off", "GRP-IEXP", "0.0000", DrCr.DR, None, None, 0, True),
     ("1111", "Apex Electricals Noida", "GRP-DEBT", "0.0000", DrCr.DR, "09AAACT0001A1ZC", "09", 30, False),
     ("1112", "Deccan Infra Projects Mumbai", "GRP-DEBT", "0.0000", DrCr.DR, "27AAACT0002B1ZB", "27", 45, False),
@@ -568,6 +573,35 @@ async def seed_dummy_company(
         elif seq_row.last_value < max_val:
             seq_row.last_value = max_val
 
+    # 6. Idempotent Milestone 4 Bank Account Seed linked to 1010 (HDFC Bank Current A/c)
+    bank_accounts_created = 0
+    hdfc_ledger = existing_ledgers.get("1010")
+    if hdfc_ledger is not None:
+        existing_bank_acct = (
+            await db.execute(
+                select(BankAccount).where(
+                    BankAccount.company_id == company.id,
+                    BankAccount.ledger_id == hdfc_ledger.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_bank_acct is None:
+            db.add(
+                BankAccount(
+                    company_id=company.id,
+                    ledger_id=hdfc_ledger.id,
+                    bank_name="HDFC Bank",
+                    account_holder_name=SEED_COMPANY_NAME,
+                    account_number_masked="XXXXXX4821",
+                    ifsc_or_routing_code="HDFC0001234",
+                    currency_code="INR",
+                    default_csv_preset=CsvPreset.HDFC.value,
+                    is_active=True,
+                )
+            )
+            await db.flush()
+            bank_accounts_created += 1
+
     await db.commit()
     summary: dict[str, int] = {
         "company_id": company.id,
@@ -575,6 +609,7 @@ async def seed_dummy_company(
         "groups_created": groups_created,
         "ledgers_created": ledgers_created,
         "vouchers_created": vouchers_created,
+        "bank_accounts_created": bank_accounts_created,
     }
 
     if include_milestone3:
@@ -984,6 +1019,7 @@ async def _main() -> None:
         f"groups_created={summary['groups_created']}, "
         f"ledgers_created={summary['ledgers_created']}, "
         f"vouchers_created={summary['vouchers_created']}, "
+        f"bank_accounts={summary['bank_accounts_created']}, "
         f"m3_ledgers={summary['m3_ledgers_created']}, "
         f"slabs={summary['slabs_created']}, "
         f"hsn_sac={summary['hsn_sac_created']}, "

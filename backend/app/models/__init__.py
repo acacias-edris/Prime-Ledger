@@ -1,3 +1,13 @@
+from app.models.banking import (
+    BankAccount,
+    BankStatementLine,
+    CsvPreset,
+    MatchMethod,
+    PaymentMode,
+    ReconciliationMatch,
+    StatementLineStatus,
+    StatementSourceType,
+)
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
 from app.models.inventory import (
@@ -55,4 +65,12 @@ __all__ = [
     "InvoiceType",
     "SupplyType",
     "InvoiceStatus",
+    "BankAccount",
+    "BankStatementLine",
+    "ReconciliationMatch",
+    "CsvPreset",
+    "PaymentMode",
+    "StatementLineStatus",
+    "StatementSourceType",
+    "MatchMethod",
 ]

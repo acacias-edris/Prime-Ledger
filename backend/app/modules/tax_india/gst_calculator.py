@@ -175,6 +175,70 @@ class GstInvoiceComputed:
     hsn_summary: list[HsnSummaryItem]
 
 
+VALID_SUPPLY_TYPES: frozenset[str] = frozenset(
+    {"REGULAR", "EXPORT_LUT", "EXPORT_WPAY", "SEZ_LUT", "SEZ_WPAY"}
+)
+
+
+def _validate_slab(
+    cgst_rate: Decimal,
+    sgst_rate: Decimal,
+    igst_rate: Decimal,
+    cess_rate: Decimal,
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    q_cgst = quantize_money(cgst_rate)
+    q_sgst = quantize_money(sgst_rate)
+    q_igst = quantize_money(igst_rate)
+    q_cess = quantize_money(cess_rate)
+    for label, rate in (
+        ("cgst_rate", q_cgst),
+        ("sgst_rate", q_sgst),
+        ("igst_rate", q_igst),
+        ("cess_rate", q_cess),
+    ):
+        if rate < ZERO or rate > HUNDRED:
+            raise InvalidGstError(f"{label} ({rate}) must be between 0 and 100.")
+    if q_cgst != q_sgst or quantize_money(q_cgst + q_sgst) != q_igst:
+        raise InvalidGstError(
+            f"Inconsistent GST slab: CGST {q_cgst} + SGST {q_sgst} "
+            f"must equal IGST {q_igst} with CGST == SGST."
+        )
+    return q_cgst, q_sgst, q_igst, q_cess
+
+
+def _validate_supply_context(
+    origin_state_code: str,
+    place_of_supply: str,
+    supply_type: str,
+    is_rcm: bool,
+) -> tuple[str, str, str]:
+    origin = (origin_state_code or "").strip()
+    pos = (place_of_supply or "").strip()
+    norm_supply = (supply_type or "").strip().upper()
+
+    if origin not in VALID_GST_STATE_CODES:
+        raise InvalidGstError(f"Invalid origin_state_code '{origin_state_code}'.")
+    if norm_supply not in VALID_SUPPLY_TYPES:
+        raise InvalidGstError(f"Unsupported supply_type '{supply_type}'.")
+    if norm_supply in ("EXPORT_LUT", "EXPORT_WPAY"):
+        if pos != "96":
+            raise InvalidGstError(
+                "Export supplies must use place_of_supply '96' (Other Countries)."
+            )
+    else:
+        if pos == "96":
+            raise InvalidGstError(
+                "place_of_supply '96' is only valid for EXPORT_LUT / EXPORT_WPAY."
+            )
+        if pos not in VALID_GST_STATE_CODES:
+            raise InvalidGstError(f"Invalid place_of_supply '{place_of_supply}'.")
+    if is_rcm and norm_supply != "REGULAR":
+        raise InvalidGstError(
+            "Reverse charge cannot apply to export / SEZ zero-rated supplies."
+        )
+    return origin, pos, norm_supply
+
+
 def calculate_gst_line(
     *,
     quantity: Decimal,
@@ -204,6 +268,17 @@ def calculate_gst_line(
         raise InvalidGstError("discount_pct must be between 0 and 100.")
     if disc_amt_in < ZERO:
         raise InvalidGstError("discount_amount cannot be negative.")
+    if disc_amt_in > ZERO and disc_pct_in > ZERO:
+        raise InvalidGstError(
+            "Provide either discount_pct or discount_amount, not both."
+        )
+
+    origin, pos, norm_supply = _validate_supply_context(
+        origin_state_code, place_of_supply, supply_type, is_rcm
+    )
+    q_slab_cgst, q_slab_sgst, q_slab_igst, q_slab_cess = _validate_slab(
+        slab_cgst_rate, slab_sgst_rate, slab_igst_rate, slab_cess_rate
+    )
 
     gross = quantize_paise(qty * price)
 
@@ -229,7 +304,6 @@ def calculate_gst_line(
 
     taxable_amount = quantize_money(gross - eff_discount_amount)
 
-    norm_supply = supply_type.strip().upper()
     if norm_supply in ("EXPORT_LUT", "SEZ_LUT"):
         is_inter_state = True
         cgst_rate = ZERO
@@ -240,23 +314,21 @@ def calculate_gst_line(
         is_inter_state = True
         cgst_rate = ZERO
         sgst_rate = ZERO
-        igst_rate = quantize_money(slab_igst_rate)
-        cess_rate = quantize_money(slab_cess_rate)
-    elif norm_supply == "REGULAR":
-        if origin_state_code.strip() == place_of_supply.strip():
+        igst_rate = q_slab_igst
+        cess_rate = q_slab_cess
+    else:
+        if origin == pos:
             is_inter_state = False
-            cgst_rate = quantize_money(slab_cgst_rate)
-            sgst_rate = quantize_money(slab_sgst_rate)
+            cgst_rate = q_slab_cgst
+            sgst_rate = q_slab_sgst
             igst_rate = ZERO
-            cess_rate = quantize_money(slab_cess_rate)
+            cess_rate = q_slab_cess
         else:
             is_inter_state = True
             cgst_rate = ZERO
             sgst_rate = ZERO
-            igst_rate = quantize_money(slab_igst_rate)
-            cess_rate = quantize_money(slab_cess_rate)
-    else:
-        raise InvalidGstError(f"Unsupported supply_type '{supply_type}'.")
+            igst_rate = q_slab_igst
+            cess_rate = q_slab_cess
 
     cgst_amount = quantize_paise(taxable_amount * cgst_rate / HUNDRED)
     sgst_amount = quantize_paise(taxable_amount * sgst_rate / HUNDRED)
@@ -353,6 +425,9 @@ def calculate_gst_invoice(
 ) -> GstInvoiceComputed:
     if not lines:
         raise InvalidGstError("At least one invoice line is required.")
+    origin, pos, norm_supply = _validate_supply_context(
+        origin_state_code, place_of_supply, supply_type, is_rcm
+    )
 
     computed_lines = [
         calculate_gst_line(
@@ -364,9 +439,9 @@ def calculate_gst_invoice(
             slab_sgst_rate=ln.slab_sgst_rate,
             slab_igst_rate=ln.slab_igst_rate,
             slab_cess_rate=ln.slab_cess_rate,
-            origin_state_code=origin_state_code,
-            place_of_supply=place_of_supply,
-            supply_type=supply_type,
+            origin_state_code=origin,
+            place_of_supply=pos,
+            supply_type=norm_supply,
             is_rcm=is_rcm,
             hsn_sac_code=ln.hsn_sac_code,
         )

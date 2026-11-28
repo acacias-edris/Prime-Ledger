@@ -390,7 +390,13 @@ def _map_integrity_error(exc: IntegrityError, voucher_number: str, fy: FiscalYea
 
 
 async def _flush_post_commit(
-    db: AsyncSession, voucher: Voucher, target_status: str, voucher_number: str, fy: FiscalYear
+    db: AsyncSession,
+    voucher: Voucher,
+    target_status: str,
+    voucher_number: str,
+    fy: FiscalYear,
+    *,
+    commit: bool = True,
 ) -> None:
     """Two-phase post: INSERT as DRAFT -> flush lines -> UPDATE status='POSTED' -> COMMIT."""
     try:
@@ -398,7 +404,8 @@ async def _flush_post_commit(
         if target_status == VoucherStatus.POSTED.value:
             voucher.status = VoucherStatus.POSTED.value
             await db.flush()
-        await db.commit()
+        if commit:
+            await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise _map_integrity_error(exc, voucher_number, fy) from exc
@@ -720,6 +727,8 @@ async def create_voucher(
     db: AsyncSession,
     payload: VoucherCreate,
     company_id: int | None = None,
+    *,
+    commit: bool = True,
 ) -> VoucherRead:
     if payload.status == VoucherStatus.CANCELLED:
         raise InvalidVoucherError(
@@ -729,7 +738,8 @@ async def create_voucher(
         raise InvalidVoucherError("A double-entry voucher requires at least 2 lines.")
 
     # Acquire write lock BEFORE reading FiscalYear.is_locked and Ledger.is_active (eliminates TOCTOU).
-    await begin_write_transaction(db)
+    if commit:
+        await begin_write_transaction(db)
     company = await _get_company(db, company_id)
     await _acquire_company_write_lock(db, company.id)
 
@@ -845,7 +855,9 @@ async def create_voucher(
         lines=orm_lines,
     )
     db.add(voucher)
-    await _flush_post_commit(db, voucher, target_status, voucher_number, fy)
+    await _flush_post_commit(
+        db, voucher, target_status, voucher_number, fy, commit=commit
+    )
 
     return await get_voucher(db, voucher.id, company_id=company.id)
 

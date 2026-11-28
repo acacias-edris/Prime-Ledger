@@ -70,6 +70,7 @@ const invoiceLineFormSchema = z.object({
   discount_mode: z.enum(['PCT', 'AMT']),
   discount_value: nonNegDecimalSchema,
   tax_slab_id: z.string(),
+  is_itc_eligible: z.boolean(),
   batch_ref: z.string().trim().max(64),
 })
 
@@ -133,7 +134,8 @@ export function InvoiceBuilderPage({
   const godownsQuery = useGodowns()
   const slabsQuery = useTaxSlabs()
   const postedInvoicesQuery = useInvoices({ status: 'POSTED' })
-  const origDetailQuery = useInvoiceDetail(initialOriginalId)
+  const [selectedOriginalId, setSelectedOriginalId] = useState<number | null>(initialOriginalId)
+  const origDetailQuery = useInvoiceDetail(selectedOriginalId)
   const createInvoice = useCreateInvoice()
 
   const prefilledOrigRef = useRef<number | null>(null)
@@ -195,6 +197,7 @@ export function InvoiceBuilderPage({
           discount_mode: 'PCT',
           discount_value: '0.00',
           tax_slab_id: '',
+          is_itc_eligible: true,
           batch_ref: '',
         },
       ],
@@ -209,6 +212,7 @@ export function InvoiceBuilderPage({
   const watchedRcm = useWatch({ control, name: 'is_rcm' })
   const watchedRoundOff = useWatch({ control, name: 'enable_round_off' })
   const watchedPartyId = useWatch({ control, name: 'party_ledger_id' })
+  const watchedOriginalId = useWatch({ control, name: 'original_invoice_id' })
   const watchedDate = useWatch({ control, name: 'invoice_date' })
   const rawWatchedLines = useWatch({ control, name: 'lines' })
   const watchedLines = useMemo(() => rawWatchedLines ?? [], [rawWatchedLines])
@@ -264,6 +268,7 @@ export function InvoiceBuilderPage({
         discount_mode: 'PCT' as const,
         discount_value: ln.discount_pct,
         tax_slab_id: ln.tax_slab_id ? String(ln.tax_slab_id) : '',
+        is_itc_eligible: ln.is_itc_eligible,
         batch_ref: ln.batch_ref ?? '',
       })),
     })
@@ -274,6 +279,14 @@ export function InvoiceBuilderPage({
     [ledgers, watchedPartyId],
   )
 
+  const isBuySideDoc = watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
+  const effectiveOriginState =
+    (watchedType === 'CREDIT_NOTE' || watchedType === 'DEBIT_NOTE') && origDetailQuery.data
+      ? origDetailQuery.data.origin_state_code
+      : isBuySideDoc
+        ? (selectedParty?.party_state_code ?? originState)
+        : originState
+
   const handlePartyChange = useCallback(
     (ledgerIdStr: string) => {
       setValue('party_ledger_id', ledgerIdStr, { shouldValidate: true })
@@ -281,21 +294,30 @@ export function InvoiceBuilderPage({
       if (!party) return
       if (watchedSupply === 'EXPORT_LUT' || watchedSupply === 'EXPORT_WPAY') {
         setValue('place_of_supply', '96', { shouldValidate: true })
+      } else if (watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE') {
+        setValue('place_of_supply', originState, { shouldValidate: true })
       } else if (party.party_state_code) {
         setValue('place_of_supply', party.party_state_code, { shouldValidate: true })
+      } else {
+        setValue('place_of_supply', originState, { shouldValidate: true })
       }
       if (party.credit_days > 0 && watchedDate) {
         setValue('due_date', addDaysIso(watchedDate, party.credit_days))
       }
     },
-    [ledgers, setValue, watchedDate, watchedSupply],
+    [ledgers, originState, setValue, watchedDate, watchedSupply, watchedType],
   )
 
   const handleSupplyChange = useCallback(
     (newSupply: GstSupplyType) => {
       setValue('supply_type', newSupply, { shouldValidate: true })
+      if (newSupply !== 'REGULAR') {
+        setValue('is_rcm', false)
+      }
       if (newSupply === 'EXPORT_LUT' || newSupply === 'EXPORT_WPAY') {
         setValue('place_of_supply', '96', { shouldValidate: true })
+      } else if (watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE') {
+        setValue('place_of_supply', originState, { shouldValidate: true })
       } else if (selectedParty?.party_state_code) {
         setValue('place_of_supply', selectedParty.party_state_code, {
           shouldValidate: true,
@@ -304,7 +326,7 @@ export function InvoiceBuilderPage({
         setValue('place_of_supply', originState, { shouldValidate: true })
       }
     },
-    [originState, selectedParty, setValue],
+    [originState, selectedParty, setValue, watchedType],
   )
 
   const handleItemSelect = useCallback(
@@ -375,14 +397,14 @@ export function InvoiceBuilderPage({
         }
       }),
       {
-        originStateCode: originState,
-        placeOfSupply: watchedPos || originState,
+        originStateCode: effectiveOriginState,
+        placeOfSupply: watchedPos || effectiveOriginState,
         supplyType: (watchedSupply ?? 'REGULAR') as GstSupplyType,
         isRcm: Boolean(watchedRcm),
         enableRoundOff: Boolean(watchedRoundOff),
       },
     )
-  }, [slabs, watchedLines, originState, watchedPos, watchedSupply, watchedRcm, watchedRoundOff])
+  }, [slabs, watchedLines, effectiveOriginState, watchedPos, watchedSupply, watchedRcm, watchedRoundOff])
 
   const submitWithIntent = async (
     data: InvoiceBuilderFormOutput,
@@ -390,8 +412,18 @@ export function InvoiceBuilderPage({
   ) => {
     setServerErrorState(null)
 
-    // Cross-validate GOODS require godown and discount bounds
     let hasValidationIssue = false
+    if (
+      (data.invoice_type === 'CREDIT_NOTE' || data.invoice_type === 'DEBIT_NOTE') &&
+      !data.original_invoice_id
+    ) {
+      setError('original_invoice_id', {
+        message: 'Select original posted invoice (CGST Rule 53(1A))',
+      })
+      hasValidationIssue = true
+    }
+
+    // Cross-validate GOODS require godown and discount bounds
     data.lines.forEach((ln, idx) => {
       const item = items.find((i) => String(i.id) === ln.item_id)
       if (item && item.item_type === 'GOODS' && !ln.godown_id) {
@@ -426,10 +458,7 @@ export function InvoiceBuilderPage({
         due_date: data.due_date || null,
         party_ledger_id: Number(data.party_ledger_id),
         place_of_supply: data.place_of_supply,
-        is_rcm:
-          data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
-            ? data.is_rcm
-            : false,
+        is_rcm: data.supply_type === 'REGULAR' ? data.is_rcm : false,
         enable_round_off: data.enable_round_off,
         original_invoice_id: data.original_invoice_id
           ? Number(data.original_invoice_id)
@@ -454,6 +483,10 @@ export function InvoiceBuilderPage({
               ? fromScaledInt(toScaledInt(ln.discount_value), 4)
               : '0.0000',
           tax_slab_id: ln.tax_slab_id ? Number(ln.tax_slab_id) : null,
+          is_itc_eligible:
+            data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
+              ? ln.is_itc_eligible
+              : true,
           batch_ref: ln.batch_ref || null,
         })),
       })
@@ -477,8 +510,7 @@ export function InvoiceBuilderPage({
   const showSupplierFields = watchedType === 'PURCHASE'
   const showOriginalInvoice =
     watchedType === 'CREDIT_NOTE' || watchedType === 'DEBIT_NOTE'
-  const showRcmToggle =
-    watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
+  const showRcmToggle = watchedSupply === 'REGULAR'
 
   return (
     <div className="space-y-4 md:space-y-5">
@@ -521,8 +553,18 @@ export function InvoiceBuilderPage({
                 aria-selected={active}
                 onClick={() => {
                   setValue('invoice_type', tab.id)
+                  setSelectedOriginalId(null)
+                  setValue('original_invoice_id', '')
                   if (tab.id === 'SALES' || tab.id === 'CREDIT_NOTE') {
                     setValue('is_rcm', false)
+                    if (selectedParty?.party_state_code && watchedSupply === 'REGULAR') {
+                      setValue('place_of_supply', selectedParty.party_state_code)
+                    }
+                  } else {
+                    if (watchedSupply === 'EXPORT_LUT' || watchedSupply === 'EXPORT_WPAY') {
+                      setValue('supply_type', 'REGULAR')
+                    }
+                    setValue('place_of_supply', originState)
                   }
                 }}
                 className={cn(
@@ -637,7 +679,11 @@ export function InvoiceBuilderPage({
                 onChange={(e) => handleSupplyChange(e.target.value as GstSupplyType)}
                 className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text"
               >
-                {SUPPLY_TYPE_OPTIONS.map((opt) => (
+                {SUPPLY_TYPE_OPTIONS.filter(
+                  (opt) =>
+                    !isBuySideDoc ||
+                    (opt.value !== 'EXPORT_LUT' && opt.value !== 'EXPORT_WPAY'),
+                ).map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -663,7 +709,7 @@ export function InvoiceBuilderPage({
                 htmlFor="inv-pos-select"
                 className="text-[13px] font-medium text-primary-text"
               >
-                Place of Supply (Origin: {getGstStateName(originState)})
+                Place of Supply (Origin: {getGstStateName(effectiveOriginState)})
               </label>
               <select
                 id="inv-pos-select"
@@ -704,14 +750,23 @@ export function InvoiceBuilderPage({
                   htmlFor="inv-original-select"
                   className="text-[13px] font-medium text-primary-text"
                 >
-                  Original Posted Invoice (Optional · Preserves Exact Cost)
+                  Original Posted Invoice * (CGST Rule 53(1A))
                 </label>
                 <select
                   id="inv-original-select"
-                  {...register('original_invoice_id')}
-                  className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text"
+                  value={watchedOriginalId ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    prefilledOrigRef.current = null
+                    setValue('original_invoice_id', val, { shouldValidate: true })
+                    setSelectedOriginalId(val ? Number(val) : null)
+                  }}
+                  className={cn(
+                    'h-[var(--control-h)] w-full rounded-sm border bg-surface px-3 text-[13.5px] text-primary-text',
+                    errors.original_invoice_id ? 'border-danger' : 'border-border-input',
+                  )}
                 >
-                  <option value="">Standalone (No linked invoice)</option>
+                  <option value="">Select original posted invoice...</option>
                   {eligibleOriginalInvoices.map((inv) => (
                     <option key={inv.id} value={inv.id}>
                       {inv.invoice_number} · {inv.party_name_snapshot} (
@@ -719,6 +774,11 @@ export function InvoiceBuilderPage({
                     </option>
                   ))}
                 </select>
+                {errors.original_invoice_id ? (
+                  <p className="text-[12px] font-medium text-danger">
+                    {errors.original_invoice_id.message}
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -752,8 +812,9 @@ export function InvoiceBuilderPage({
             >
               <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>
-                Reverse Charge Mechanism (RCM) active: Vendor payable excludes self-assessed GST.
-                Ledger posts Input GST (Dr) and RCM Output Tax Payable (Cr) separately.
+                {isBuySideDoc
+                  ? 'Reverse Charge Mechanism (RCM) active: Vendor payable excludes self-assessed GST. Ledger posts Input GST (Dr) and head-wise Output GST (RCM Cash) (Cr) separately.'
+                  : 'Outward RCM (Sec 9(3)) active: Tax is disclosed on invoice for recipient compliance only; invoice total and books exclude Output GST liability.'}
               </span>
             </div>
           ) : null}
@@ -784,6 +845,7 @@ export function InvoiceBuilderPage({
                   discount_mode: 'PCT',
                   discount_value: '0.00',
                   tax_slab_id: slabs[3]?.id ? String(slabs[3].id) : '',
+                  is_itc_eligible: true,
                   batch_ref: '',
                 })
               }
@@ -973,6 +1035,22 @@ export function InvoiceBuilderPage({
                             </option>
                           ))}
                         </select>
+                        {isBuySideDoc ? (
+                          <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-text cursor-pointer">
+                            <input
+                              type="checkbox"
+                              {...register(`lines.${idx}.is_itc_eligible`)}
+                              className="h-3.5 w-3.5 rounded-sm border border-border-input accent-[var(--accent-primary)]"
+                            />
+                            <span
+                              className={
+                                rowVals?.is_itc_eligible === false ? 'text-warning font-semibold' : undefined
+                              }
+                            >
+                              {rowVals?.is_itc_eligible === false ? 'Blocked 17(5)' : 'ITC Eligible'}
+                            </span>
+                          </label>
+                        ) : null}
                       </td>
 
                       <td className="px-2.5 py-2.5 pt-4 text-right code-mono text-[13px] text-primary-text">

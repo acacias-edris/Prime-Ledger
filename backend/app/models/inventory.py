@@ -222,6 +222,10 @@ class StockMovement(Base):
             "unit_cost >= 0 AND total_cost >= 0 AND running_qty >= 0 AND running_avg_cost >= 0",
             name="non_negative_movement_costs_and_running",
         ),
+        CheckConstraint(
+            "running_value >= 0",
+            name="non_negative_movement_running_value",
+        ),
         Index(
             "ix_stock_movements_item_godown_date",
             "company_id",
@@ -259,6 +263,9 @@ class StockMovement(Base):
     total_cost: Mapped[Decimal] = mapped_column(MoneyNumeric18_4, nullable=False)
     running_qty: Mapped[Decimal] = mapped_column(MoneyNumeric18_4, nullable=False)
     running_avg_cost: Mapped[Decimal] = mapped_column(MoneyNumeric18_4, nullable=False)
+    running_value: Mapped[Decimal] = mapped_column(
+        MoneyNumeric18_4, nullable=False, default=ZERO, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )

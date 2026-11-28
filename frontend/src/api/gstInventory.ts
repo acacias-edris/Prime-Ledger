@@ -211,6 +211,7 @@ export interface StockMovementDTO {
   total_cost: string
   running_qty: string
   running_avg_cost: string
+  running_value?: string
   created_at: string
 }
 
@@ -286,6 +287,7 @@ export interface InvoiceLineDetailDTO {
   cess_amount: string
   line_total: string
   line_cogs: string
+  is_itc_eligible: boolean
   batch_ref: string | null
   expiry_date: string | null
 }
@@ -375,6 +377,7 @@ export interface InvoiceCreatePayload {
     discount_pct: string
     discount_amount: string
     tax_slab_id?: number | null
+    is_itc_eligible?: boolean
     batch_ref?: string | null
     expiry_date?: string | null
   }>

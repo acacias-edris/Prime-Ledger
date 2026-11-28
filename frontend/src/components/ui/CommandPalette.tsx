@@ -53,6 +53,9 @@ const WORKSPACE_COMMANDS = [
   { id: 'trial-balance', label: 'Trial Balance', meta: 'Dr == Cr Proof' },
   { id: 'profit-loss', label: 'Profit & Loss Statement', meta: 'Trading + P&L' },
   { id: 'balance-sheet', label: 'Balance Sheet', meta: 'Assets == Liab + Eq' },
+  { id: 'banking', label: 'Banking & Reconciliation', meta: 'HDFC · Split-Screen Recon' },
+  { id: 'banking-upload', label: 'Upload Bank Statement CSV', meta: 'HDFC · SBI · ICICI · Axis' },
+  { id: 'banking-brs', label: 'Bank Reconciliation Statement (BRS)', meta: 'Books vs Bank Proof' },
 ]
 
 function getVoucherIcon(type: ApiVoucherType): ReactNode {

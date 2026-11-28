@@ -358,7 +358,8 @@ async def test_purchase_rcm_double_entry_split(m3_client: AsyncClient) -> None:
     assert by_name["Purchase Account"]["debit_amount"] == "10000.0000"
     assert by_name["Input CGST"]["debit_amount"] == "900.0000"
     assert by_name["Input SGST"]["debit_amount"] == "900.0000"
-    assert by_name["RCM Output Tax Payable"]["credit_amount"] == "1800.0000"
+    assert by_name["Output CGST (RCM Cash)"]["credit_amount"] == "900.0000"
+    assert by_name["Output SGST (RCM Cash)"]["credit_amount"] == "900.0000"
 
 
 @pytest.mark.asyncio
@@ -642,7 +643,8 @@ async def test_credit_note_and_debit_note_stock_adjustments(m3_client: AsyncClie
         )
     ).json()
 
-    # (a) Credit Note returning 2 units against Sale (original unit_cost = 1600/15 = 106.6667)
+    # (a) Credit Note returning 2 units against Sale (reverse consumption order restores
+    # most recently consumed FIFO layer first: 5@120 -> 2@120 = 240.0000, not 200.0000 sell price)
     cn = await m3_client.post(
         "/api/v1/invoices",
         json={
@@ -657,7 +659,7 @@ async def test_credit_note_and_debit_note_stock_adjustments(m3_client: AsyncClie
     )
     assert cn.status_code == 201, cn.text
     cn_body = cn.json()
-    assert cn_body["total_cogs"] == "213.3334"
+    assert cn_body["total_cogs"] == "240.0000"
 
     lots_after_cn = (
         await m3_client.get(
@@ -666,7 +668,7 @@ async def test_credit_note_and_debit_note_stock_adjustments(m3_client: AsyncClie
         )
     ).json()
     ret_lot = next(l for l in lots_after_cn if l["source_invoice_id"] == cn_body["id"])
-    assert ret_lot["unit_cost"] == "106.6667"
+    assert ret_lot["unit_cost"] == "120.0000"
     assert ret_lot["qty_available"] == "2.0000"
 
     cn_voucher = (await m3_client.get(f"/api/v1/vouchers/{cn_body['voucher_id']}")).json()
@@ -674,8 +676,8 @@ async def test_credit_note_and_debit_note_stock_adjustments(m3_client: AsyncClie
     assert cn_by_name["Sales Returns"]["debit_amount"] == "400.0000"
     assert cn_by_name["Output CGST"]["debit_amount"] == "36.0000"
     assert cn_by_name["Output SGST"]["debit_amount"] == "36.0000"
-    assert cn_by_name["Stock-in-Hand"]["debit_amount"] == "213.3334"
-    assert cn_by_name["Cost of Goods Sold"]["credit_amount"] == "213.3334"
+    assert cn_by_name["Stock-in-Hand"]["debit_amount"] == "240.0000"
+    assert cn_by_name["Cost of Goods Sold"]["credit_amount"] == "240.0000"
 
     # (b) Debit Note returning 2 units against Purchase #2 (120.0000)
     dn = await m3_client.post(

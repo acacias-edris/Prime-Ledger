@@ -30,12 +30,16 @@ import {
 import { InvoiceListPage } from './features/vouchers/InvoiceListPage'
 import { TaxInvoicePrintView } from './features/vouchers/TaxInvoicePrintView'
 import { InventoryPage } from './features/inventory/InventoryPage'
+import { BankingReconWorkbench } from './features/banking/BankingReconWorkbench'
+import { QUICK_ADD_RECON_FORM_ID } from './features/banking/ReconContextInspector'
 
 interface ParsedRoute {
   nav: string
   invoiceType: InvoiceType
   originalInvoiceId: number | null
   printInvoiceId: number | null
+  bankingViewMode: 'recon' | 'brs'
+  bankingUploadOpen: boolean
 }
 
 function parseLocationRoute(): ParsedRoute {
@@ -55,6 +59,8 @@ function parseLocationRoute(): ParsedRoute {
       invoiceType: validType,
       originalInvoiceId: Number.isFinite(origNum) && origNum > 0 ? origNum : null,
       printInvoiceId: null,
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
     }
   }
 
@@ -65,14 +71,40 @@ function parseLocationRoute(): ParsedRoute {
       invoiceType: 'SALES',
       originalInvoiceId: null,
       printInvoiceId: Number.parseInt(printMatch[1], 10),
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
     }
   }
 
   if (path === '/invoices') {
-    return { nav: 'invoices', invoiceType: 'SALES', originalInvoiceId: null, printInvoiceId: null }
+    return {
+      nav: 'invoices',
+      invoiceType: 'SALES',
+      originalInvoiceId: null,
+      printInvoiceId: null,
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
+    }
   }
   if (path === '/inventory') {
-    return { nav: 'inventory', invoiceType: 'SALES', originalInvoiceId: null, printInvoiceId: null }
+    return {
+      nav: 'inventory',
+      invoiceType: 'SALES',
+      originalInvoiceId: null,
+      printInvoiceId: null,
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
+    }
+  }
+  if (path === '/banking' || path === '/banking/brs') {
+    return {
+      nav: 'banking',
+      invoiceType: 'SALES',
+      originalInvoiceId: null,
+      printInvoiceId: null,
+      bankingViewMode: path === '/banking/brs' ? 'brs' : 'recon',
+      bankingUploadOpen: params.get('upload') === '1',
+    }
   }
   const simpleMap: Record<string, string> = {
     '/coa': 'coa',
@@ -87,6 +119,8 @@ function parseLocationRoute(): ParsedRoute {
     invoiceType: 'SALES',
     originalInvoiceId: null,
     printInvoiceId: null,
+    bankingViewMode: 'recon',
+    bankingUploadOpen: false,
   }
 }
 
@@ -103,6 +137,12 @@ export default function App() {
   )
   const [printInvoiceId, setPrintInvoiceId] = useState<number | null>(
     initialRoute.printInvoiceId,
+  )
+  const [bankingViewMode, setBankingViewMode] = useState<'recon' | 'brs'>(
+    initialRoute.bankingViewMode,
+  )
+  const [bankingUploadOpen, setBankingUploadOpen] = useState<boolean>(
+    initialRoute.bankingUploadOpen,
   )
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -136,6 +176,8 @@ export default function App() {
       setInvoiceBuilderType(parsed.invoiceType)
       setOriginalInvoiceId(parsed.originalInvoiceId)
       setPrintInvoiceId(parsed.printInvoiceId)
+      setBankingViewMode(parsed.bankingViewMode)
+      setBankingUploadOpen(parsed.bankingUploadOpen)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
@@ -184,11 +226,33 @@ export default function App() {
         navigateToNewInvoice('PURCHASE')
         return
       }
+      if (navId === 'banking-upload') {
+        setActiveNav('banking')
+        setBankingViewMode('recon')
+        setBankingUploadOpen(true)
+        pushPath('/banking')
+        return
+      }
+      if (navId === 'banking-brs') {
+        setActiveNav('banking')
+        setBankingViewMode('brs')
+        setBankingUploadOpen(false)
+        pushPath('/banking/brs')
+        return
+      }
+      if (navId === 'banking') {
+        setActiveNav('banking')
+        setBankingViewMode('recon')
+        setBankingUploadOpen(false)
+        pushPath('/banking')
+        return
+      }
       setActiveNav(navId)
       const pathMap: Record<string, string> = {
         dashboard: '/',
         invoices: '/invoices',
         inventory: '/inventory',
+        banking: '/banking',
         coa: '/coa',
         daybook: '/daybook',
         'ledger-statement': '/ledger-statement',
@@ -243,10 +307,19 @@ export default function App() {
       setDrawerOpen(false)
     } else if (mobileNavOpen) {
       setMobileNavOpen(false)
+    } else if (bankingUploadOpen) {
+      setBankingUploadOpen(false)
     } else if (selectedVoucherId !== null) {
       setSelectedVoucherId(null)
     }
-  }, [shortcutSheetOpen, paletteOpen, drawerOpen, mobileNavOpen, selectedVoucherId])
+  }, [
+    shortcutSheetOpen,
+    paletteOpen,
+    drawerOpen,
+    mobileNavOpen,
+    bankingUploadOpen,
+    selectedVoucherId,
+  ])
 
   const isInvoiceBuilderActive = activeNav === 'new-sale' || activeNav === 'new-purchase'
 
@@ -259,8 +332,13 @@ export default function App() {
     if (isInvoiceBuilderActive) {
       const invForm = document.getElementById(INVOICE_BUILDER_FORM_ID) as HTMLFormElement | null
       invForm?.requestSubmit()
+      return
     }
-  }, [drawerOpen, isInvoiceBuilderActive])
+    if (activeNav === 'banking') {
+      const qaForm = document.getElementById(QUICK_ADD_RECON_FORM_ID) as HTMLFormElement | null
+      qaForm?.requestSubmit()
+    }
+  }, [drawerOpen, isInvoiceBuilderActive, activeNav])
 
   useKeymap({
     onOpenCommandPalette: handleTogglePalette,
@@ -268,7 +346,7 @@ export default function App() {
     onEscape: handleEscape,
     onSubmitActiveForm: handleSubmitActiveForm,
     onToggleShortcutSheet: handleToggleShortcutSheet,
-    isFormSubmitEnabled: drawerOpen || isInvoiceBuilderActive,
+    isFormSubmitEnabled: drawerOpen || isInvoiceBuilderActive || activeNav === 'banking',
   })
 
   const handleVoucherPosted = useCallback((created: VoucherDTO) => {
@@ -346,6 +424,19 @@ export default function App() {
         )
       case 'inventory':
         return <InventoryPage onNotify={setToastMessage} />
+      case 'banking':
+        return (
+          <BankingReconWorkbench
+            viewMode={bankingViewMode}
+            onChangeViewMode={(mode) => {
+              setBankingViewMode(mode)
+              pushPath(mode === 'brs' ? '/banking/brs' : '/banking')
+            }}
+            uploadModalOpen={bankingUploadOpen}
+            onSetUploadModalOpen={setBankingUploadOpen}
+            onNotify={setToastMessage}
+          />
+        )
       case 'coa':
         return (
           <ChartOfAccountsView

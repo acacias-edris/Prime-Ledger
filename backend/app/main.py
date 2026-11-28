@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
 from app.core.database import engine
+from app.modules.banking.router import router as banking_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.invoicing.router import router as invoicing_router
 from app.modules.ledger.exceptions import AccountingError
@@ -88,3 +89,4 @@ app.include_router(ledger_router)
 app.include_router(tax_india_router)
 app.include_router(inventory_router)
 app.include_router(invoicing_router)
+app.include_router(banking_router)

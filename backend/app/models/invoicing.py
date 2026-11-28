@@ -256,6 +256,9 @@ class InvoiceLine(Base):
     line_cogs: Mapped[Decimal] = mapped_column(
         MoneyNumeric18_4, nullable=False, default=ZERO
     )
+    is_itc_eligible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
     batch_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
