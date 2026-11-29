@@ -40,3 +40,8 @@
 
 ## Beginner Architecture Summary Rule
 - At the end of every completed milestone, include a short plain-English summary in `TASK_STATE.md` explaining what each new or modified file does and how accounting/UI data flows between them.
+
+## Scope Lock: Domestic India Edition (Post-Milestone 5 Replan)
+- Target market: Strictly Domestic India (`INR`, `INDIAN_LAKH`, `Apr–Mar` FY, India GST/TDS/MCA).
+- Permanently SKIP: `modules/multicurrency/` (exchange rates, forex revaluation), `modules/tax_global/` (US Sales Tax, 1099-NEC, UK MTD VAT), Plaid bank feeds, and non-Indian seed companies.
+- Retain Multi-Company (`X-Company-Id`) and Multi-FY strictly for Indian entities/GSTINs.
