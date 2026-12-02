@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import inspect as sa_inspect, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -305,6 +305,78 @@ async def _load_invoice_detail(
     if party is None:
         raise ResourceNotFoundError(f"Party ledger id={invoice.party_ledger_id} not found.")
     return invoice, company, party
+
+
+def _voucher_audit_snapshot(
+    voucher: Voucher,
+    ledgers_by_id: dict[int, Ledger] | None = None,
+) -> dict:
+    lines_sorted = sorted(
+        list(voucher.lines or []),
+        key=lambda ln: (
+            int(ln.ledger_id),
+            quantize_money(ln.debit_amount),
+            quantize_money(ln.credit_amount),
+            ln.line_narration or "",
+        ),
+    )
+    total_dr = ZERO
+    total_cr = ZERO
+    lines_snap: list[dict] = []
+    for ln in lines_sorted:
+        dr = quantize_money(ln.debit_amount)
+        cr = quantize_money(ln.credit_amount)
+        total_dr = quantize_money(total_dr + dr)
+        total_cr = quantize_money(total_cr + cr)
+        ldg = ledgers_by_id.get(int(ln.ledger_id)) if ledgers_by_id is not None else None
+        if ldg is None and "ledger" not in sa_inspect(ln).unloaded:
+            ldg = ln.ledger
+        lines_snap.append(
+            {
+                "ledger_id": int(ln.ledger_id),
+                "ledger_code": ldg.code if ldg else "",
+                "ledger_name": ldg.name if ldg else "",
+                "debit_amount": f"{dr:.4f}",
+                "credit_amount": f"{cr:.4f}",
+                "line_narration": ln.line_narration,
+            }
+        )
+    return {
+        "voucher_number": voucher.voucher_number,
+        "voucher_type": voucher.voucher_type,
+        "voucher_date": voucher.voucher_date,
+        "reference_no": voucher.reference_no,
+        "narration": voucher.narration,
+        "status": voucher.status,
+        "reversed_voucher_id": voucher.reversed_voucher_id,
+        "version_seq": int(getattr(voucher, "version_seq", 1) or 1),
+        "total_debit": f"{quantize_money(total_dr):.4f}",
+        "total_credit": f"{quantize_money(total_cr):.4f}",
+        "lines": lines_snap,
+    }
+
+
+async def _capture_voucher_snapshot(db: AsyncSession, voucher: Voucher) -> dict:
+    target = voucher
+    if "lines" in sa_inspect(target).unloaded:
+        loaded = (
+            await db.execute(
+                select(Voucher)
+                .options(selectinload(Voucher.lines))
+                .where(Voucher.id == target.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if loaded is not None:
+            target = loaded
+    ledger_ids = {int(ln.ledger_id) for ln in (target.lines or [])}
+    ledgers_by_id: dict[int, Ledger] = {}
+    if ledger_ids:
+        rows = (
+            await db.execute(select(Ledger).where(Ledger.id.in_(ledger_ids)))
+        ).scalars().all()
+        ledgers_by_id = {int(row.id): row for row in rows}
+    return _voucher_audit_snapshot(target, ledgers_by_id)
 
 
 def _invoice_audit_snapshot(invoice: Invoice) -> dict:
@@ -757,6 +829,7 @@ async def _post_invoice_internal(
     fy: FiscalYear,
     invoice: Invoice,
     existing_voucher: Voucher | None = None,
+    edit_reason: str | None = None,
 ) -> None:
     """
     Executes stock receipts/issues and creates + posts the 1-to-1 balanced Double-Entry
@@ -1374,7 +1447,14 @@ async def _post_invoice_internal(
             )
         )
 
+    edit_reason_clean = (
+        edit_reason.strip()[:255]
+        if edit_reason and edit_reason.strip()
+        else None
+    )
+
     if existing_voucher is not None:
+        voucher_before_snap = await _capture_voucher_snapshot(db, existing_voucher)
         existing_voucher.version_seq = int(existing_voucher.version_seq) + 1
         existing_voucher.status = VoucherStatus.DRAFT.value
         await db.flush()
@@ -1391,6 +1471,20 @@ async def _post_invoice_internal(
         existing_voucher.status = VoucherStatus.POSTED.value
         await db.flush()
         voucher = existing_voucher
+        voucher_after_snap = await _capture_voucher_snapshot(db, voucher)
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.VOUCHER.value,
+            entity_id=voucher.id,
+            entity_ref=voucher.voucher_number,
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=voucher_before_snap,
+            after_snapshot=voucher_after_snap,
+            effective_date=voucher.voucher_date,
+            edit_reason=edit_reason_clean,
+            version_seq=int(voucher.version_seq),
+        )
     else:
         voucher = Voucher(
             company_id=company.id,
@@ -1412,6 +1506,20 @@ async def _post_invoice_internal(
 
         voucher.status = VoucherStatus.POSTED.value
         await db.flush()
+        voucher_after_snap = await _capture_voucher_snapshot(db, voucher)
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.VOUCHER.value,
+            entity_id=voucher.id,
+            entity_ref=voucher.voucher_number,
+            action_type=AuditActionType.CREATE.value,
+            before_snapshot=None,
+            after_snapshot=voucher_after_snap,
+            effective_date=voucher.voucher_date,
+            edit_reason=edit_reason_clean,
+            version_seq=int(voucher.version_seq),
+        )
 
     await db.execute(
         update(StockMovement)
@@ -2423,6 +2531,7 @@ async def edit_invoice(
                 fy=fy,
                 invoice=invoice,
                 existing_voucher=invoice.voucher,
+                edit_reason=payload.edit_reason,
             )
 
         invoice_pk = invoice.id
@@ -2492,7 +2601,13 @@ async def post_draft_invoice(
                 )
 
         before_snap = _invoice_audit_snapshot(invoice)
-        await _post_invoice_internal(db, company=comp, fy=fy, invoice=invoice)
+        await _post_invoice_internal(
+            db,
+            company=comp,
+            fy=fy,
+            invoice=invoice,
+            edit_reason="Posted draft invoice",
+        )
         invoice.version_seq = int(invoice.version_seq) + 1
         invoice_pk = invoice.id
         company_pk = company.id
@@ -2591,6 +2706,7 @@ async def cancel_invoice(
         company_pk = company.id
         reason_clean = payload.reason.strip()
         before_snap = _invoice_audit_snapshot(invoice)
+        cancelled_voucher_before: dict | None = None
         if invoice.status == InvoiceStatus.DRAFT.value:
             invoice.status = InvoiceStatus.CANCELLED.value
             invoice.cancelled_at = _utc_now()
@@ -2623,6 +2739,7 @@ async def cancel_invoice(
                 )
 
             if invoice.voucher is not None:
+                cancelled_voucher_before = await _capture_voucher_snapshot(db, invoice.voucher)
                 invoice.voucher.status = VoucherStatus.CANCELLED.value
                 invoice.voucher.version_seq = int(invoice.voucher.version_seq) + 1
 
@@ -2632,6 +2749,21 @@ async def cancel_invoice(
             invoice.version_seq = int(invoice.version_seq) + 1
 
         await db.flush()
+        if cancelled_voucher_before is not None and invoice.voucher is not None:
+            cancelled_voucher_after = await _capture_voucher_snapshot(db, invoice.voucher)
+            await record_audit_event(
+                db,
+                company_id=company_pk,
+                entity_type=AuditEntityType.VOUCHER.value,
+                entity_id=invoice.voucher.id,
+                entity_ref=invoice.voucher.voucher_number,
+                action_type=AuditActionType.CANCEL.value,
+                before_snapshot=cancelled_voucher_before,
+                after_snapshot=cancelled_voucher_after,
+                effective_date=invoice.voucher.voucher_date,
+                edit_reason=reason_clean,
+                version_seq=int(invoice.voucher.version_seq),
+            )
         loaded_a, _ca, _pa = await _load_invoice_detail(db, company_pk, invoice_pk)
         await record_audit_event(
             db,

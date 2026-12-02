@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.money import ZERO, MoneyInput, MoneyStr
 from app.models.inventory import ItemType
@@ -93,8 +93,22 @@ class InvoiceEditRequest(InvoiceCreate):
 
 
 class InvoiceCancelRequest(BaseModel):
-    reason: str = Field(min_length=3, max_length=255)
+    reason: str = Field(default="Cancelled by user", max_length=255)
     force_irn_cancel: bool = False
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _validate_reason(cls, value: object) -> str:
+        if value is None:
+            return "Cancelled by user"
+        if not isinstance(value, str):
+            raise ValueError("Cancellation reason must be a string.")
+        cleaned = value.strip()
+        if len(cleaned) < 3:
+            raise ValueError(
+                "Cancellation reason must contain at least 3 non-whitespace characters."
+            )
+        return cleaned
 
 
 class InvoiceListItem(BaseModel):

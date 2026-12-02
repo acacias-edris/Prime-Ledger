@@ -1190,7 +1190,7 @@ async def seed_milestone5_data(
         ("194J(b)", "Fees for Professional Services / Royalty", "10.0000", "10.0000", "20.0000", "0.0000", "30000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194J"),
         ("194I(b)", "Rent — Land, Building or Furniture", "10.0000", "10.0000", "20.0000", "0.0000", "240000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194I"),
         ("194H", "Commission or Brokerage", "2.0000", "2.0000", "20.0000", "0.0000", "15000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194H"),
-        ("194Q", "Purchase of Goods > Rs 50 Lakh Aggregate", "0.1000", "0.1000", "20.0000", "0.0000", "5000000.0000", TdsThresholdBasis.EXCESS_ONLY, "TDS Payable — 194Q"),
+        ("194Q", "Purchase of Goods > Rs 50 Lakh Aggregate", "0.1000", "0.1000", "5.0000", "0.0000", "5000000.0000", TdsThresholdBasis.EXCESS_ONLY, "TDS Payable — 194Q"),
     ]
     tds_sections_created = 0
     sections_by_code: dict[str, TdsSection] = {
@@ -1208,6 +1208,9 @@ async def seed_milestone5_data(
         ldg_name,
     ) in tds_specs:
         if (s_code, eff_date) in existing_sections:
+            existing_sec = existing_sections[(s_code, eff_date)]
+            if s_code == "194Q" and existing_sec.rate_no_pan != quantize_money(r_nopan):
+                existing_sec.rate_no_pan = quantize_money(r_nopan)
             continue
         sec = TdsSection(
             company_id=company.id,

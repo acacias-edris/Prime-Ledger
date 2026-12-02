@@ -271,7 +271,9 @@ async def upload_and_extract_document(
             f"Duplicate OCR document: identical file already uploaded as '{dup.file_name}' (#{dup.id})."
         )
 
-    safe_name = _SAFE_NAME_RE.sub("_", Path(file.filename or "bill.pdf").name)[:120] or "bill.bin"
+    raw_filename = (file.filename or "bill.pdf").replace("\\", "/")
+    leaf_name = Path(raw_filename).name.lstrip(".")
+    safe_name = _SAFE_NAME_RE.sub("_", leaf_name)[:120].strip("._") or "bill.bin"
     uploads_root = Path(get_settings().uploads_dir).resolve()
     company_dir = (uploads_root / f"company_{company_id}").resolve()
     if not company_dir.is_relative_to(uploads_root):

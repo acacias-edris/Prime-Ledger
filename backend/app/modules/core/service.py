@@ -650,6 +650,23 @@ async def carry_forward_fiscal_year(
             f"Carry-forward opening entry is not balanced or empty (Dr={total_dr}, Cr={total_cr})."
         )
 
+    other_cf = (
+        await db.execute(
+            select(Voucher)
+            .where(
+                Voucher.company_id == company_id,
+                Voucher.status == VoucherStatus.POSTED.value,
+                Voucher.reference_no == cf_ref,
+                Voucher.fiscal_year_id != target_fy.id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if other_cf is not None:
+        raise InvalidVoucherError(
+            f"Fiscal year {source_fy.label} was already carried forward into another target fiscal year."
+        )
+
     existing_cf = (
         await db.execute(
             select(Voucher)
@@ -657,7 +674,7 @@ async def carry_forward_fiscal_year(
             .where(
                 Voucher.company_id == company_id,
                 Voucher.status == VoucherStatus.POSTED.value,
-                (Voucher.idempotency_key == cf_idem) | (Voucher.reference_no == cf_ref),
+                Voucher.idempotency_key == cf_idem,
             )
             .limit(1)
         )
@@ -690,6 +707,37 @@ async def carry_forward_fiscal_year(
         commit=False,
         idempotency_key=cf_idem,
         audit_reason=f"Idempotent year-end carry-forward from {source_fy.label} into {target_fy.label}",
+    )
+
+    fy_lock_before = {
+        "id": source_fy.id,
+        "label": source_fy.label,
+        "lock_date": source_fy.lock_date.isoformat() if source_fy.lock_date else None,
+        "is_closed": source_fy.is_closed,
+        "is_locked": source_fy.is_locked,
+    }
+    if source_fy.lock_date is None or source_fy.lock_date < source_fy.end_date:
+        source_fy.lock_date = source_fy.end_date
+    source_fy.is_locked = True
+    await db.flush()
+
+    await record_audit_event(
+        db,
+        company_id=company_id,
+        entity_type=AuditEntityType.FISCAL_YEAR.value,
+        entity_id=source_fy.id,
+        entity_ref=source_fy.label,
+        action_type=AuditActionType.LOCK.value,
+        before_snapshot=fy_lock_before,
+        after_snapshot={
+            "id": source_fy.id,
+            "label": source_fy.label,
+            "lock_date": source_fy.lock_date.isoformat() if source_fy.lock_date else None,
+            "is_closed": source_fy.is_closed,
+            "is_locked": source_fy.is_locked,
+        },
+        effective_date=source_fy.end_date,
+        edit_reason=f"Locked automatically on carry-forward into {target_fy.label}",
     )
 
     await record_audit_event(

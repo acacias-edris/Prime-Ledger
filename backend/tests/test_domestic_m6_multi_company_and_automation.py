@@ -148,47 +148,11 @@ async def test_multi_fy_lock_and_carry_forward(
     overlap = await client.post("/api/v1/fiscal-years", json={"fy_start_year": 2026})
     assert overlap.status_code == 422
 
-    # Create FY 2027-28 (2027-04-01 .. 2028-03-31)
-    create_fy = await client.post("/api/v1/fiscal-years", json={"fy_start_year": 2027})
-    assert create_fy.status_code == 201, create_fy.text
-    fy_2027 = create_fy.json()
-    assert fy_2027["label"] == "FY 2027-28"
-    assert fy_2027["start_date"] == "2027-04-01"
-    assert fy_2027["end_date"] == "2028-03-31"
-
-    # Carry forward FY 2026-27 -> FY 2027-28
-    cf_res = await client.post(
-        f"/api/v1/fiscal-years/{fy_2026_id}/carry-forward",
-        json={"target_fiscal_year_id": fy_2027["id"]},
-    )
-    assert cf_res.status_code == 200, cf_res.text
-    cf_body = cf_res.json()
-    assert cf_body["difference"] == "0.0000"
-    assert Decimal(cf_body["total_opening_dr"]) == Decimal(cf_body["total_opening_cr"])
-    assert Decimal(cf_body["total_opening_dr"]) > Decimal("0")
-
-    # Idempotent repeat returns the exact same opening voucher without duplication
-    cf_repeat = await client.post(
-        f"/api/v1/fiscal-years/{fy_2026_id}/carry-forward",
-        json={"target_fiscal_year_id": fy_2027["id"]},
-    )
-    assert cf_repeat.status_code == 200
-    assert cf_repeat.json()["opening_voucher_id"] == cf_body["opening_voucher_id"]
-
-    # Trial balance as of 2027-04-01 stays balanced without double-counting OPENING-CF voucher
-    tb_next = (
-        await client.get(
-            "/api/v1/reports/trial-balance",
-            params={"from_date": "2027-04-01", "to_date": "2028-03-31"},
-        )
-    ).json()
-    assert Decimal(tb_next["difference"]) == Decimal("0.0000")
-
     ledgers = (await client.get("/api/v1/ledgers")).json()
     cash = _pick_ledger(ledgers, code="1001")
     sales = _pick_ledger(ledgers, code="4001")
 
-    # Lock FY 2026-27 through 2026-10-31
+    # Lock FY 2026-27 through 2026-10-31 BEFORE carry-forward
     lock_res = await client.patch(
         f"/api/v1/fiscal-years/{fy_2026_id}/lock",
         json={"lock_date": "2026-10-31", "is_closed": False, "reason": "H1 GSTR audit freeze"},
@@ -228,7 +192,59 @@ async def test_multi_fy_lock_and_carry_forward(
     )
     assert open_post.status_code == 201
 
-    # Hard close FY 2026-27 -> blocks even November dates in that FY
+    # Create FY 2027-28 (2027-04-01 .. 2028-03-31)
+    create_fy = await client.post("/api/v1/fiscal-years", json={"fy_start_year": 2027})
+    assert create_fy.status_code == 201, create_fy.text
+    fy_2027 = create_fy.json()
+    assert fy_2027["label"] == "FY 2027-28"
+    assert fy_2027["start_date"] == "2027-04-01"
+    assert fy_2027["end_date"] == "2028-03-31"
+
+    # Carry forward FY 2026-27 -> FY 2027-28 (also locks FY 2026-27 automatically)
+    cf_res = await client.post(
+        f"/api/v1/fiscal-years/{fy_2026_id}/carry-forward",
+        json={"target_fiscal_year_id": fy_2027["id"]},
+    )
+    assert cf_res.status_code == 200, cf_res.text
+    cf_body = cf_res.json()
+    assert cf_body["difference"] == "0.0000"
+    assert Decimal(cf_body["total_opening_dr"]) == Decimal(cf_body["total_opening_cr"])
+    assert Decimal(cf_body["total_opening_dr"]) > Decimal("0")
+
+    # Idempotent repeat returns the exact same opening voucher without duplication
+    cf_repeat = await client.post(
+        f"/api/v1/fiscal-years/{fy_2026_id}/carry-forward",
+        json={"target_fiscal_year_id": fy_2027["id"]},
+    )
+    assert cf_repeat.status_code == 200
+    assert cf_repeat.json()["opening_voucher_id"] == cf_body["opening_voucher_id"]
+
+    # Trial balance as of 2027-04-01 stays balanced without double-counting OPENING-CF voucher
+    tb_next = (
+        await client.get(
+            "/api/v1/reports/trial-balance",
+            params={"from_date": "2027-04-01", "to_date": "2028-03-31"},
+        )
+    ).json()
+    assert Decimal(tb_next["difference"]) == Decimal("0.0000")
+
+    # Post-carry-forward posting into source FY 2026-27 is now blocked automatically (422)
+    post_cf_blocked = await client.post(
+        "/api/v1/vouchers",
+        json={
+            "voucher_type": "RECEIPT",
+            "voucher_date": "2026-11-20",
+            "narration": "Should be rejected after carry-forward lock",
+            "status": "POSTED",
+            "lines": [
+                {"ledger_id": cash["id"], "debit_amount": "500.0000", "credit_amount": "0.0000"},
+                {"ledger_id": sales["id"], "debit_amount": "0.0000", "credit_amount": "500.0000"},
+            ],
+        },
+    )
+    assert post_cf_blocked.status_code == 422
+
+    # Hard close FY 2026-27 -> persists is_closed=True and remains locked
     close_res = await client.patch(
         f"/api/v1/fiscal-years/{fy_2026_id}/lock",
         json={"is_closed": True, "reason": "Annual accounts finalized"},
@@ -240,7 +256,7 @@ async def test_multi_fy_lock_and_carry_forward(
         "/api/v1/vouchers",
         json={
             "voucher_type": "RECEIPT",
-            "voucher_date": "2026-11-20",
+            "voucher_date": "2026-11-21",
             "narration": "Should be rejected in closed FY",
             "status": "POSTED",
             "lines": [

@@ -1,15 +1,47 @@
 # Task State (Session Handoff Bridge)
 
-- **Last Updated:** 2026-12-02 23:33 IST
-- **Active Milestone:** New Milestone 6 — Domestic Multi-Company (`X-Company-Id`), Multi-FY (`Apr–Mar`) & India Automation Engine
-- **Status:** New Milestone 6 Verified Complete (Backend 78/78 + Alembic + Idempotent Seed + CLI Runner + Frontend `tsc`/`eslint`/`vite build`)
-- **Next Step:** Run live full-stack visual verification (`uvicorn app.main:app --reload` + `vite dev`) across Company Switcher (`Bharat Hardware` ↔ `Deccan Precision`), Multi-FY Lock & Carry Forward, Automation Center (`OCR Bill Inbox`, `Bank Rules`, `Recurring Vouchers`, `Setu AA & GSP` sandbox), Banking explainable rule chip, and Glass-Box `X-Ray` Drawer, or proceed to Production Deployment Readiness (Neon PostgreSQL + Cloudflare Pages + Render/Fly.io).
+- **Last Updated:** 2026-12-03 00:57 IST
+- **Active Milestone:** Post-M6 Audit Hardening Pass (F2, F3, F4, F5, F8, F9 + Sec 194Q Proviso)
+- **Status:** Post-M6 Audit Hardening Verified Complete (**83/83 Backend Pytest Passed**)
+- **Next Step:** Execute **Milestone 8 (Auth / RBAC / PostgreSQL RLS Launch Blockers: Deferred F1 + F11)** and run live full-stack visual QA (`uvicorn app.main:app --reload` + `vite dev`) before Neon PostgreSQL / Cloudflare Pages / Render production rollout.
 - **Last Account / Tool Used:** Local Linux Mint Workspace
-- **Git / Sync Status:** Uncommitted Milestone 2–6 & UX Change #4 changes in working tree on `main`; `*.db`, `*.db-journal`, `*.db-wal`, `*.db-shm`, and `uploads/` ignored in [.gitignore](file:///home/acacia/projects/ledgerprime/.gitignore)
+- **Git / Sync Status:** Uncommitted Milestone 2–6, UX Change #4, and Audit Hardening changes in working tree on `main`; `*.db`, `*.db-journal`, `*.db-wal`, `*.db-shm`, and `uploads/` ignored in [.gitignore](file:///home/acacia/projects/ledgerprime/.gitignore)
 
 ---
 
-## New Milestone 6 Verification Summary (Domestic India Multi-Company, Multi-FY & Automation)
+## Audit Hardening Verification Summary (F2, F3, F4, F5, F8, F9 + Sec 194Q)
+
+> [!IMPORTANT]
+> **Explicitly Deferred Milestone 8 Launch Blockers (Per Scope Lock):**
+> - **F1 (`User` Authentication & JWT Session Identity / RBAC):** All endpoints currently run in local single-operator desktop/sandbox mode (`actor_name = 'Local Accountant'`); authenticated `User`, password/passkey login, JWT middleware, and role-based permissions belong strictly to Milestone 8.
+> - **F11 (PostgreSQL Row-Level Security / Server-Derived Tenant Claim):** Application-level `X-Company-Id` (`get_active_company_id`) strictly scopes all tenant queries today; Neon PostgreSQL RLS policies bound to authenticated JWT user-company memberships will ship alongside F1 in Milestone 8.
+
+- **Alembic Migration Round-Trip (`alembic upgrade head && alembic downgrade -1 && alembic upgrade head`):**
+  - Added [ad9968f8ecc5_m6_audit_triggers_postgres.py](file:///home/acacia/projects/ledgerprime/backend/alembic/versions/ad9968f8ecc5_m6_audit_triggers_postgres.py) (revises `7232e7603021`), verified clean round-trip on SQLite (`ad9968f8ecc5 (head)`) with zero-side-effect SQLite no-op and full 11-trigger PostgreSQL PL/pgSQL DDL (`upgrade()` + `downgrade()`).
+- **Full Backend Verification (`cd backend && source .venv/bin/activate && alembic upgrade head && alembic downgrade -1 && alembic upgrade head && pytest tests/ -v && deactivate`):**
+  - **`83 passed, 3 warnings in 320.21s (0:05:20)`** (100% pass across all 78 existing tests + all 5 new tests in [test_m6_audit_hardening.py](file:///home/acacia/projects/ledgerprime/backend/tests/test_m6_audit_hardening.py)).
+- **Seed Idempotency Check (`python -m app.seed.dummy_company`):**
+  - `194Q` section updated/seeded with `rate_no_pan = Decimal("5.0000")` (per Income Tax Act Section 206AA proviso for 194Q), while `194C`, `194J(a)`, `194J(b)`, `194I(b)`, and `194H` retain `20.0000` (existing Milestone 5 `20%` no-PAN test targets `194C` and remains 100% intact).
+
+### Audit Fixes Completed Files
+- **F3 — Invoice-Driven `VOUCHER` Audit Events:** [invoicing/service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/invoicing/service.py) — Added `_voucher_audit_snapshot` & `_capture_voucher_snapshot` (deterministic sorted GL line snapshots with exact 4-dp strings), updated `_post_invoice_internal` (`edit_reason` param) to write `VOUCHER` `CREATE` and `UPDATE` rows, and updated `cancel_invoice` to capture pre/post voucher snapshots and write `VOUCHER` `CANCEL` rows without `uq_audit_logs_entity_ver` collisions; [audit/service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/audit/service.py) `get_entity_audit_log` cleanly serves combined `VOUCHER` + `INVOICE` audit history.
+- **F4 & F5 — Carry-Forward Source-FY Auto-Lock & Target-Aware Idempotency:** [core/service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/core/service.py) — Checks for existing `OPENING-CF:{source_fy_id}` in any different FY (`422`), keys idempotency strictly on `idempotency_key == opening-cf:{source_fy.id}:{target_fy.id}`, and atomically locks `source_fy` (`is_locked = True`, `lock_date = source_fy.end_date`) with an MCA `FISCAL_YEAR` `LOCK` audit record; updated test sequencing in [test_domestic_m6_multi_company_and_automation.py](file:///home/acacia/projects/ledgerprime/backend/tests/test_domestic_m6_multi_company_and_automation.py).
+- **F2 — PostgreSQL Parity Triggers:** [ad9968f8ecc5_m6_audit_triggers_postgres.py](file:///home/acacia/projects/ledgerprime/backend/alembic/versions/ad9968f8ecc5_m6_audit_triggers_postgres.py) — Installs 1:1 PL/pgSQL trigger functions & triggers mirroring SQLite append-only `audit_logs` (`trg_audit_logs_no_update`, `trg_audit_logs_no_delete`), V2 `vouchers` header/status/balance guards, and `voucher_lines` immutability triggers (`upgrade` + `downgrade`).
+- **F8, F9 & Sec 194Q Proviso:** [ocr_service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/automation/ocr_service.py) normalizes Windows backslashes (`\\` -> `/`) prior to `Path(...).name` sanitization; [invoicing/schemas.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/invoicing/schemas.py) `InvoiceCancelRequest` rejects whitespace-only or `<3`-char reasons with HTTP `422` while defaulting omitted reasons safely; [dummy_company.py](file:///home/acacia/projects/ledgerprime/backend/app/seed/dummy_company.py) seeds/repairs `194Q` `rate_no_pan = 5.0000`.
+- **Hardening Regression Suite:** [test_m6_audit_hardening.py](file:///home/acacia/projects/ledgerprime/backend/tests/test_m6_audit_hardening.py) — Proves invoice `CREATE`/`UPDATE`/`CANCEL` `VOUCHER` audit parity + chain integrity, source-FY auto-lock against post-CF edit/cancel (`422`), target-aware carry-forward idempotency vs cross-target `422`, Windows backslash OCR sanitization, SQLite/PostgreSQL trigger migration compilation, and `194Q` `5.0000` vs `194C` `20.0000` rates.
+
+### Beginner Architecture Summary (Audit Hardening Pass)
+- **Dual-Layer Invoice & GL Audit Trail (`invoicing/service.py`):** Every invoice create, edit, draft-post, and cancellation now writes an audit record for BOTH the commercial `INVOICE` and its underlying general-ledger `VOUCHER`, capturing exact debit/credit line changes before mutations happen so an auditor querying `VOUCHER` records never sees an unaccounted jump in GL numbers.
+- **One-Way Year-End Close on Carry-Forward (`core/service.py`):** Carrying FY1 balances forward into FY2 locks FY1 inside the same transaction so prior-year invoices/vouchers cannot drift out of sync with FY2's opening balance, while strictly blocking carrying the same FY1 into a third fiscal year (`422`).
+- **Database Trigger Parity (`ad9968f8ecc5_m6_audit_triggers_postgres.py`):** Production PostgreSQL deployments enforce the exact same database-level write barriers as local SQLite (`audit_logs` append-only blocks and `vouchers`/`voucher_lines` immutability guards), protecting accounting integrity even against raw SQL writes outside FastAPI.
+- **Upload & Statutory Input Hardening (`ocr_service.py`, `invoicing/schemas.py`, `dummy_company.py`):** Backslash paths from Windows clients flatten safely to plain filenames inside the tenant's upload directory, blank cancellation reasons return `422`, and Section `194Q` reflects India's statutory `5%` no-PAN cap.
+
+---
+
+## Previous Milestone Reference (New Milestone 6)
+
+- **Last Updated:** 2026-12-02 23:33 IST
+- **Previous Status:** New Milestone 6 Verified Complete (Backend 78/78 + Alembic + Idempotent Seed + CLI Runner + Frontend `tsc`/`eslint`/`vite build`)
 
 - **Alembic Migration:**
   - Schema migration: [7232e7603021_milestone_6_multi_company_and_automation.py](file:///home/acacia/projects/ledgerprime/backend/alembic/versions/7232e7603021_milestone_6_multi_company_and_automation.py) (adds `Company.address`, `FiscalYear.lock_date`, `FiscalYear.is_closed`, `Voucher.source_ocr_doc_id` / `source_recurring_id` / `idempotency_key` + `uq_vouchers_company_idempotency_key` partial unique index, `StatementSourceType.SETU_AA`, `categorization_rules`, `recurring_templates`, and `ocr_documents` with SQLite V2 trigger preservation across `batch_alter_table`).
