@@ -35,6 +35,8 @@ import { InventoryPage } from './features/inventory/InventoryPage'
 import { BankingReconWorkbench } from './features/banking/BankingReconWorkbench'
 import { QUICK_ADD_RECON_FORM_ID } from './features/banking/ReconContextInspector'
 import { ComplianceHubPage, type IndiaTaxTab } from './features/tax/ComplianceHubPage'
+import { AutomationPage } from './features/automation/AutomationPage'
+import { XRayDrawer } from './components/XRayDrawer'
 import type { DraftPurchasePayloadDTO } from './hooks/useIndiaTax'
 
 interface ParsedRoute {
@@ -158,6 +160,7 @@ function parseLocationRoute(): ParsedRoute {
     '/profit-loss': 'profit-loss',
     '/balance-sheet': 'balance-sheet',
     '/audit-trail': 'audit-trail',
+    '/automation': 'automation',
   }
   return {
     nav: simpleMap[path] ?? 'dashboard',
@@ -215,6 +218,7 @@ export default function App() {
     entityId: number
     entityRef?: string
   } | null>(null)
+  const [xrayVoucherId, setXrayVoucherId] = useState<number | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const companyQuery = useCompanyContext()
@@ -368,6 +372,7 @@ export default function App() {
         'profit-loss': '/profit-loss',
         'balance-sheet': '/balance-sheet',
         'audit-trail': '/audit-trail',
+        automation: '/automation',
       }
       if (pathMap[navId]) {
         pushPath(pathMap[navId])
@@ -455,6 +460,8 @@ export default function App() {
       setShortcutSheetOpen(false)
     } else if (paletteOpen) {
       setPaletteOpen(false)
+    } else if (xrayVoucherId !== null) {
+      setXrayVoucherId(null)
     } else if (editLogTarget) {
       setEditLogTarget(null)
     } else if (drawerOpen) {
@@ -473,6 +480,7 @@ export default function App() {
   }, [
     shortcutSheetOpen,
     paletteOpen,
+    xrayVoucherId,
     editLogTarget,
     drawerOpen,
     mobileNavOpen,
@@ -629,6 +637,7 @@ export default function App() {
             onOpenVoucher={handleOpenVoucher}
             onEditVoucher={handleEditVoucher}
             onOpenEditLog={handleOpenVoucherEditLog}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onOpenLedgerStatement={handleOpenLedgerStatement}
             onNavigateReport={handleSelectNav}
             onNotify={setToastMessage}
@@ -645,6 +654,7 @@ export default function App() {
             onNewInvoice={navigateToNewInvoice}
             onEditInvoice={navigateToEditInvoice}
             onOpenEditLog={handleOpenInvoiceEditLog}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onPrintInvoice={navigateToPrintInvoice}
             onNotify={setToastMessage}
           />
@@ -691,6 +701,7 @@ export default function App() {
             onNewInvoice={navigateToNewInvoice}
             onEditInvoice={navigateToEditInvoice}
             onOpenEditLog={handleOpenInvoiceEditLog}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onPrintInvoice={navigateToPrintInvoice}
             onNotify={setToastMessage}
           />
@@ -725,6 +736,7 @@ export default function App() {
             onOpenVoucher={handleOpenVoucher}
             onEditVoucher={handleEditVoucher}
             onOpenEditLog={handleOpenVoucherEditLog}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onOpenLedgerStatement={handleOpenLedgerStatement}
             onNotify={setToastMessage}
           />
@@ -743,6 +755,7 @@ export default function App() {
           <LedgerStatementView
             selectedLedgerId={selectedLedgerId}
             onSelectLedger={setSelectedLedgerId}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onBackToCoa={() => handleSelectNav('coa')}
           />
         )
@@ -762,6 +775,13 @@ export default function App() {
             }}
             onDraftPurchaseFrom2b={handleDraftPurchaseFrom2b}
             onNavigateTrialBalance={() => handleSelectNav('trial-balance')}
+            onNotify={setToastMessage}
+          />
+        )
+      case 'automation':
+        return (
+          <AutomationPage
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
             onNotify={setToastMessage}
           />
         )
@@ -806,6 +826,7 @@ export default function App() {
         mobileNavOpen={mobileNavOpen}
         onSetMobileNavOpen={setMobileNavOpen}
         hidePrintLetterhead={activeNav === 'invoice-print'}
+        onNotify={setToastMessage}
       >
         {renderWorkspace()}
       </AppShell>
@@ -831,6 +852,19 @@ export default function App() {
         entityId={editLogTarget?.entityId ?? null}
         entityRef={editLogTarget?.entityRef ?? null}
         onClose={() => setEditLogTarget(null)}
+      />
+
+      <XRayDrawer
+        open={xrayVoucherId !== null}
+        voucherId={xrayVoucherId}
+        onClose={() => setXrayVoucherId(null)}
+        onOpenEditLog={(vid, vno) =>
+          setEditLogTarget({
+            entityType: 'VOUCHER',
+            entityId: vid,
+            entityRef: vno,
+          })
+        }
       />
 
       <CommandPalette

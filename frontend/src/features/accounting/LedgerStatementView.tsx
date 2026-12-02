@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowLeft, Printer } from 'lucide-react'
+import { ArrowLeft, Printer, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { LedgerStatementRowDTO } from '../../lib/api'
 import {
@@ -21,12 +21,14 @@ import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 export interface LedgerStatementViewProps {
   selectedLedgerId: number | null
   onSelectLedger: (ledgerId: number) => void
+  onOpenVoucherXRay?: (voucherId: number) => void
   onBackToCoa: () => void
 }
 
 export function LedgerStatementView({
   selectedLedgerId,
   onSelectLedger,
+  onOpenVoucherXRay,
   onBackToCoa,
 }: LedgerStatementViewProps) {
   const [fromDate, setFromDate] = useState('2026-04-01')
@@ -59,11 +61,27 @@ export function LedgerStatementView({
       {
         accessorKey: 'voucher_number',
         header: 'Voucher No.',
-        meta: { align: 'left', mono: true, width: '146px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, width: '172px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <span className="code-mono text-[13px] font-medium text-primary-text">
-            {row.original.voucher_number}
-          </span>
+          <div className="inline-flex items-center gap-1.5">
+            <span className="code-mono text-[13px] font-medium text-primary-text">
+              {row.original.voucher_number}
+            </span>
+            {onOpenVoucherXRay ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenVoucherXRay(row.original.voucher_id)
+                }}
+                title="Inspect Glass-Box X-Ray"
+                className="inline-flex items-center gap-0.5 rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-muted-text hover:border-accent hover:text-accent cursor-pointer print:hidden"
+              >
+                <Sparkles className="h-2.5 w-2.5" strokeWidth={2} />
+                X-Ray
+              </button>
+            ) : null}
+          </div>
         ),
       },
       {
@@ -154,7 +172,7 @@ export function LedgerStatementView({
         ),
       },
     ],
-    [],
+    [onOpenVoucherXRay],
   )
 
   return (

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, statu
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.tenancy import get_active_company_id
 from app.models.gst import HsnSacType
 from app.modules.tax_india import (
     einvoice_service,
@@ -73,7 +74,7 @@ async def read_gst_uqc_codes() -> list[GstUqcCodeRead]:
 @router.get("/slabs", response_model=list[GstTaxSlabRead])
 async def read_tax_slabs(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     active_only: Annotated[bool, Query()] = True,
 ) -> list[GstTaxSlabRead]:
     return await service.list_tax_slabs(
@@ -89,7 +90,7 @@ async def read_tax_slabs(
 async def create_tax_slab_endpoint(
     payload: GstTaxSlabCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> GstTaxSlabRead:
     return await service.create_tax_slab(db, payload, company_id=company_id)
 
@@ -97,7 +98,7 @@ async def create_tax_slab_endpoint(
 @router.get("/hsn-sac", response_model=list[HsnSacCodeRead])
 async def read_hsn_sac_codes(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     q: Annotated[str | None, Query(max_length=120)] = None,
     code_type: Annotated[HsnSacType | None, Query()] = None,
 ) -> list[HsnSacCodeRead]:
@@ -114,7 +115,7 @@ async def read_hsn_sac_codes(
 async def create_hsn_sac_endpoint(
     payload: HsnSacCodeCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> HsnSacCodeRead:
     return await service.create_hsn_sac_code(db, payload, company_id=company_id)
 
@@ -123,7 +124,7 @@ async def create_hsn_sac_endpoint(
 async def preview_gst_endpoint(
     payload: GstPreviewRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> GstPreviewResponse:
     return await service.preview_gst(db, payload, company_id=company_id)
 
@@ -149,7 +150,7 @@ async def validate_gstin_endpoint(gstin: str) -> GstinValidationResponse:
 async def get_gstr1_summary_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> Gstr1SummaryResponse:
     return await gstr1_service.get_gstr1_summary(db, company_id, period)
 
@@ -158,7 +159,7 @@ async def get_gstr1_summary_endpoint(
 async def export_gstr1_json_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     strict: Annotated[bool, Query()] = True,
 ) -> Response:
     payload = await gstr1_service.export_gstr1_json(
@@ -184,7 +185,7 @@ async def import_gstr2b_json_endpoint(
     period: str,
     file: Annotated[UploadFile, File()],
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     tolerance: Annotated[Decimal, Query(ge=0)] = Decimal("1.0000"),
 ) -> Gstr2bImportResponse:
     raw_bytes = await file.read()
@@ -197,7 +198,7 @@ async def import_gstr2b_json_endpoint(
 async def get_gstr2b_reconciliation_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     tolerance: Annotated[Decimal, Query(ge=0)] = Decimal("1.0000"),
 ) -> Gstr2bReconResponse:
     return await gstr2b_service.get_gstr2b_reconciliation(
@@ -210,7 +211,7 @@ async def update_ims_action_endpoint(
     record_id: int,
     payload: ImsActionUpdateRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     tolerance: Annotated[Decimal, Query(ge=0)] = Decimal("1.0000"),
 ) -> Gstr2bRecordRead:
     return await gstr2b_service.update_ims_action(
@@ -222,7 +223,7 @@ async def update_ims_action_endpoint(
 async def export_gstr2b_mismatch_csv_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     tolerance: Annotated[Decimal, Query(ge=0)] = Decimal("1.0000"),
 ) -> Response:
     csv_text = await gstr2b_service.export_gstr2b_mismatch_csv(
@@ -246,7 +247,7 @@ async def export_gstr2b_mismatch_csv_endpoint(
 async def compute_gstr3b_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> Gstr3bComputationResponse:
     return await gstr3b_service.compute_gstr3b(db, company_id, period)
 
@@ -259,7 +260,7 @@ async def compute_gstr3b_endpoint(
 async def post_gstr3b_setoff_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> Gstr3bPostSetoffResponse:
     return await gstr3b_service.post_gstr3b_setoff(db, company_id, period)
 
@@ -272,7 +273,7 @@ async def post_gstr3b_setoff_endpoint(
 @router.get("/einvoice/eligible", response_model=list[EinvoiceEligibleItem])
 async def list_einvoice_eligible_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     period: Annotated[str | None, Query(max_length=6)] = None,
 ) -> list[EinvoiceEligibleItem]:
     return await einvoice_service.list_einvoice_eligible(
@@ -284,7 +285,7 @@ async def list_einvoice_eligible_endpoint(
 async def build_einvoice_payload_endpoint(
     invoice_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> EinvoicePayloadResponse:
     return await einvoice_service.build_einvoice_payload(db, company_id, invoice_id)
 
@@ -294,7 +295,7 @@ async def record_irn_endpoint(
     invoice_id: int,
     payload: RecordIrnRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> RecordIrnResponse:
     return await einvoice_service.record_irn(db, company_id, invoice_id, payload)
 
@@ -307,7 +308,7 @@ async def record_irn_endpoint(
 @router.get("/tds/sections", response_model=list[TdsSectionRead])
 async def list_tds_sections_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     active_only: Annotated[bool, Query()] = True,
 ) -> list[TdsSectionRead]:
     return await tds_service.list_tds_sections(
@@ -323,7 +324,7 @@ async def list_tds_sections_endpoint(
 async def create_tds_section_endpoint(
     payload: TdsSectionCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> TdsSectionRead:
     return await tds_service.create_tds_section(db, payload, company_id=company_id)
 
@@ -332,7 +333,7 @@ async def create_tds_section_endpoint(
 async def preview_tds_endpoint(
     payload: TdsPreviewRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> TdsPreviewResponse:
     return await tds_service.preview_tds_deduction(db, payload, company_id=company_id)
 
@@ -341,7 +342,7 @@ async def preview_tds_endpoint(
 async def get_challan_281_endpoint(
     period: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> Challan281SummaryResponse:
     return await tds_service.get_challan_281_summary(db, company_id, period)
 
@@ -351,7 +352,7 @@ async def record_tds_challan_endpoint(
     deduction_id: int,
     payload: RecordTdsChallanRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> Form26qDeductionRow:
     return await tds_service.record_tds_challan(
         db, deduction_id, payload, company_id=company_id
@@ -362,8 +363,8 @@ async def record_tds_challan_endpoint(
 async def get_form_26q_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     quarter: Annotated[str, Query(min_length=2, max_length=2)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> Form26qScheduleResponse:
     return await tds_service.get_form_26q_schedule(
         db, company_id, fiscal_year_id=fiscal_year_id, quarter=quarter
@@ -374,8 +375,8 @@ async def get_form_26q_endpoint(
 async def export_form_26q_csv_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     quarter: Annotated[str, Query(min_length=2, max_length=2)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
     csv_text = await tds_service.export_form_26q_csv(
         db, company_id, fiscal_year_id=fiscal_year_id, quarter=quarter

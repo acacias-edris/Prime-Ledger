@@ -11,7 +11,9 @@ from sqlalchemy.exc import OperationalError
 from app.core.config import get_settings
 from app.core.database import engine
 from app.modules.audit.router import router as audit_router
+from app.modules.automation.router import router as automation_router
 from app.modules.banking.router import router as banking_router
+from app.modules.core.router import router as core_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.invoicing.router import router as invoicing_router
 from app.modules.ledger.exceptions import AccountingError
@@ -86,9 +88,11 @@ async def health_check() -> dict[str, str]:
     }
 
 
+app.include_router(core_router)
 app.include_router(ledger_router)
 app.include_router(tax_india_router)
 app.include_router(inventory_router)
 app.include_router(invoicing_router)
 app.include_router(banking_router)
 app.include_router(audit_router)
+app.include_router(automation_router)

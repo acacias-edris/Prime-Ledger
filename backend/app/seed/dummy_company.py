@@ -28,13 +28,19 @@ from app.models.ledger import (
     VoucherType,
 )
 from app.models.tax_compliance import TdsSection, TdsThresholdBasis
+from app.modules.core.schemas import CompanyCreateRequest
+from app.modules.core.service import bootstrap_indian_company
 from app.modules.invoicing import service as invoicing_service
 from app.modules.invoicing.schemas import InvoiceCreate, InvoiceLineCreate
+from app.modules.tax_india.validators import compute_gstin_check_char
 
 # Synthetic-only company profile (zero real PII)
 SEED_COMPANY_NAME = "Bharat Hardware & Exports Pvt. Ltd."
 SEED_COMPANY_GSTIN = "09AAACT0000A1ZD"
 SEED_FY_LABEL = "FY 2026-27"
+
+SECOND_COMPANY_NAME = "Deccan Precision Components Pvt. Ltd."
+SECOND_COMPANY_GSTIN = "27AAACD1234F1Z" + compute_gstin_check_char("27AAACD1234F1Z")
 
 # All 28 Standard Tally Prime Account Groups (15 Primary + 13 Sub-Groups)
 # Tuple: (code, name, parent_code, nature, is_primary, affects_gross_profit, display_order)
@@ -365,6 +371,7 @@ async def seed_dummy_company(
     *,
     include_milestone3: bool = False,
     include_milestone5: bool | None = None,
+    include_second_company: bool = False,
 ) -> dict[str, int]:
     """
     Idempotently seeds Bharat Hardware & Exports Pvt. Ltd. (FY 2026-27),
@@ -635,6 +642,10 @@ async def seed_dummy_company(
     if run_m5:
         m5_summary = await seed_milestone5_data(db, company_id=company.id)
         summary.update(m5_summary)
+
+    if include_second_company:
+        c2_summary = await seed_second_indian_company(db)
+        summary.update(c2_summary)
 
     return summary
 
@@ -1231,9 +1242,244 @@ async def seed_milestone5_data(
     }
 
 
+async def seed_second_indian_company(db: AsyncSession) -> dict[str, int]:
+    """Idempotently seeds Deccan Precision Components Pvt. Ltd. (Maharashtra · 27, FY 2026-27)."""
+    company = (
+        await db.execute(
+            select(Company).where(Company.legal_name == SECOND_COMPANY_NAME)
+        )
+    ).scalar_one_or_none()
+    second_created = 0
+
+    if company is None:
+        boot = await bootstrap_indian_company(
+            db,
+            CompanyCreateRequest(
+                name=SECOND_COMPANY_NAME,
+                legal_name=SECOND_COMPANY_NAME,
+                gstin=SECOND_COMPANY_GSTIN,
+                state_code="27",
+                fy_start_year=2026,
+                address="Plot B-14, Bhosari MIDC Industrial Area, Pune, Maharashtra 411026",
+            ),
+            commit=False,
+        )
+        company = await db.get(Company, boot.id)
+        assert company is not None
+        second_created = 1
+
+    fy = (
+        await db.execute(
+            select(FiscalYear).where(
+                FiscalYear.company_id == company.id,
+                FiscalYear.label == SEED_FY_LABEL,
+            )
+        )
+    ).scalar_one()
+
+    groups_by_code = {
+        g.code: g
+        for g in (
+            await db.execute(
+                select(AccountGroup).where(AccountGroup.company_id == company.id)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    existing_ledgers = {
+        l.code: l
+        for l in (
+            await db.execute(select(Ledger).where(Ledger.company_id == company.id))
+        )
+        .scalars()
+        .all()
+    }
+
+    sahyadri_gstin = "27AAACS5678G1Z" + compute_gstin_check_char("27AAACS5678G1Z")
+    pune_alloy_gstin = "27AAACP9012H1Z" + compute_gstin_check_char("27AAACP9012H1Z")
+
+    second_ledgers = [
+        ("1010", "ICICI Bank Current A/c", "GRP-BANK", DrCr.DR, None, None, 0, True),
+        ("1101", "Sahyadri Auto Systems Pvt. Ltd.", "GRP-DEBT", DrCr.DR, sahyadri_gstin, "27", 30, False),
+        ("2001", "Pune Alloy Steels", "GRP-CRED", DrCr.CR, pune_alloy_gstin, "27", 30, False),
+        ("5201", "CNC Power & Factory Rent", "GRP-IEXP", DrCr.DR, None, None, 0, False),
+    ]
+    ledgers_added = 0
+    for code, name, grp_code, dr_cr, gstin, state_c, cdays, is_sys in second_ledgers:
+        if code in existing_ledgers:
+            continue
+        ldg = Ledger(
+            company_id=company.id,
+            group_id=groups_by_code[grp_code].id,
+            code=code,
+            name=name,
+            opening_balance=ZERO,
+            opening_dr_cr=dr_cr.value,
+            party_gstin=gstin,
+            party_state_code=state_c,
+            credit_days=cdays,
+            is_system_ledger=is_sys,
+            is_active=True,
+        )
+        db.add(ldg)
+        await db.flush()
+        existing_ledgers[code] = ldg
+        ledgers_added += 1
+
+    icici_ledger = existing_ledgers["1010"]
+    existing_bank = (
+        await db.execute(
+            select(BankAccount).where(
+                BankAccount.company_id == company.id,
+                BankAccount.ledger_id == icici_ledger.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_bank is None:
+        db.add(
+            BankAccount(
+                company_id=company.id,
+                ledger_id=icici_ledger.id,
+                bank_name="ICICI Bank",
+                account_holder_name=SECOND_COMPANY_NAME,
+                account_number_masked="XXXXXX7712",
+                ifsc_or_routing_code="ICIC0000142",
+                currency_code="INR",
+                default_csv_preset=CsvPreset.ICICI.value,
+                is_active=True,
+            )
+        )
+        await db.flush()
+
+    existing_vnos = set(
+        (
+            await db.execute(
+                select(Voucher.voucher_number).where(Voucher.company_id == company.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    sample_vouchers = [
+        {
+            "voucher_number": "RCP/26-27/0001",
+            "voucher_type": VoucherType.RECEIPT,
+            "voucher_date": date(2026, 10, 4),
+            "reference_no": "DECCAN-CAP-01",
+            "narration": "Promoter equity capital infusion into ICICI Bank Current A/c",
+            "lines": [
+                ("1010", "2500000.0000", "0.0000", "Equity capital received"),
+                ("3001", "0.0000", "2500000.0000", "Issued share capital"),
+            ],
+        },
+        {
+            "voucher_number": "PUR/26-27/0001",
+            "voucher_type": VoucherType.PURCHASE,
+            "voucher_date": date(2026, 10, 10),
+            "reference_no": "PAS/26/401",
+            "narration": "Alloy steel billets from Pune Alloy Steels (CGST 9% + SGST 9%)",
+            "lines": [
+                ("5010", "400000.0000", "0.0000", "Taxable steel billet purchase"),
+                ("2121", "36000.0000", "0.0000", "Input CGST @ 9%"),
+                ("2122", "36000.0000", "0.0000", "Input SGST @ 9%"),
+                ("2001", "0.0000", "472000.0000", "Payable to Pune Alloy Steels"),
+            ],
+        },
+        {
+            "voucher_number": "SAL/26-27/0001",
+            "voucher_type": VoucherType.SALES,
+            "voucher_date": date(2026, 10, 16),
+            "reference_no": "SAS-PO-708",
+            "narration": "CNC machined hubs to Sahyadri Auto Systems (CGST 9% + SGST 9%)",
+            "lines": [
+                ("1101", "590000.0000", "0.0000", "Receivable from Sahyadri Auto"),
+                ("4010", "0.0000", "500000.0000", "Taxable precision components"),
+                ("2131", "0.0000", "45000.0000", "Output CGST @ 9%"),
+                ("2132", "0.0000", "45000.0000", "Output SGST @ 9%"),
+            ],
+        },
+        {
+            "voucher_number": "PAY/26-27/0001",
+            "voucher_type": VoucherType.PAYMENT,
+            "voucher_date": date(2026, 10, 22),
+            "reference_no": "ICICH26295001",
+            "narration": "Factory rent & power payment via ICICI NEFT",
+            "lines": [
+                ("5201", "85000.0000", "0.0000", "Bhosari MIDC unit rent & power"),
+                ("1010", "0.0000", "85000.0000", "Paid via ICICI Current A/c"),
+            ],
+        },
+    ]
+
+    vouchers_added = 0
+    for vdef in sample_vouchers:
+        if vdef["voucher_number"] in existing_vnos:
+            continue
+        v_lines = [
+            VoucherLine(
+                ledger_id=existing_ledgers[code].id,
+                debit_amount=quantize_money(dr),
+                credit_amount=quantize_money(cr),
+                line_narration=desc,
+            )
+            for code, dr, cr, desc in vdef["lines"]
+        ]
+        v_orm = Voucher(
+            company_id=company.id,
+            fiscal_year_id=fy.id,
+            voucher_number=vdef["voucher_number"],
+            voucher_type=vdef["voucher_type"].value,
+            voucher_date=vdef["voucher_date"],
+            reference_no=vdef["reference_no"],
+            narration=vdef["narration"],
+            status=VoucherStatus.DRAFT.value,
+            lines=v_lines,
+        )
+        db.add(v_orm)
+        await db.flush()
+        v_orm.status = VoucherStatus.POSTED.value
+        await db.flush()
+        vouchers_added += 1
+
+    # Sync VoucherSequence counters for second company
+    for vtype in (VoucherType.RECEIPT.value, VoucherType.PURCHASE.value, VoucherType.SALES.value, VoucherType.PAYMENT.value):
+        seq_row = (
+            await db.execute(
+                select(VoucherSequence).where(
+                    VoucherSequence.company_id == company.id,
+                    VoucherSequence.fiscal_year_id == fy.id,
+                    VoucherSequence.voucher_type == vtype,
+                )
+            )
+        ).scalar_one_or_none()
+        if seq_row is None:
+            db.add(
+                VoucherSequence(
+                    company_id=company.id,
+                    fiscal_year_id=fy.id,
+                    voucher_type=vtype,
+                    last_value=1,
+                )
+            )
+
+    await db.commit()
+    return {
+        "second_company_id": company.id,
+        "second_company_created": second_created,
+        "second_company_ledgers": ledgers_added,
+        "second_company_vouchers": vouchers_added,
+    }
+
+
 async def _main() -> None:
     async with AsyncSessionLocal() as session:
-        summary = await seed_dummy_company(session, include_milestone3=True, include_milestone5=True)
+        summary = await seed_dummy_company(
+            session,
+            include_milestone3=True,
+            include_milestone5=True,
+            include_second_company=True,
+        )
     print(
         f"Seeded {SEED_COMPANY_NAME} ({SEED_FY_LABEL}): "
         f"groups_created={summary['groups_created']}, "
@@ -1248,7 +1494,9 @@ async def _main() -> None:
         f"items={summary['items_created']}, "
         f"invoices={summary['invoices_created']}, "
         f"m5_ledgers={summary.get('m5_ledgers_created', 0)}, "
-        f"tds_sections={summary.get('tds_sections_created', 0)}"
+        f"tds_sections={summary.get('tds_sections_created', 0)}, "
+        f"second_company_created={summary.get('second_company_created', 0)}, "
+        f"second_company_vouchers={summary.get('second_company_vouchers', 0)}"
     )
 
 

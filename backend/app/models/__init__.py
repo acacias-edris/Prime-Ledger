@@ -1,4 +1,15 @@
 from app.models.audit import AuditActionType, AuditEntityType, AuditLog
+from app.models.automation import (
+    CategorizationRule,
+    OcrDocument,
+    OcrDocumentStatus,
+    OcrProviderType,
+    RecurringFrequency,
+    RecurringTemplate,
+    RuleDirection,
+    RuleMatchField,
+    RuleMatchOperator,
+)
 from app.models.banking import (
     BankAccount,
     BankStatementLine,
@@ -95,4 +106,13 @@ __all__ = [
     "AuditLog",
     "AuditEntityType",
     "AuditActionType",
+    "CategorizationRule",
+    "RecurringTemplate",
+    "OcrDocument",
+    "RuleDirection",
+    "RuleMatchField",
+    "RuleMatchOperator",
+    "RecurringFrequency",
+    "OcrDocumentStatus",
+    "OcrProviderType",
 ]

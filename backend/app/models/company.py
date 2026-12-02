@@ -44,6 +44,7 @@ class Company(Base):
     country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
     state_code: Mapped[str] = mapped_column(String(8), nullable=False, default="09")
     gstin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
     base_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     number_format: Mapped[str] = mapped_column(
         String(24), nullable=False, default="INDIAN_LAKH"
@@ -90,6 +91,10 @@ class FiscalYear(Base):
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    lock_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_closed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )

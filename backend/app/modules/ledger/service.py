@@ -239,6 +239,8 @@ def _serialize_voucher(
         reversed_voucher_id=voucher.reversed_voucher_id,
         version_seq=int(getattr(voucher, "version_seq", 1) or 1),
         invoice_id=invoice_id,
+        source_ocr_doc_id=getattr(voucher, "source_ocr_doc_id", None),
+        source_recurring_id=getattr(voucher, "source_recurring_id", None),
         particulars=particulars,
         total_debit=total_dr,
         total_credit=total_cr,
@@ -311,6 +313,8 @@ def _ledger_audit_snapshot(ledger: Ledger) -> dict:
 async def _get_company(db: AsyncSession, company_id: int | None) -> Company:
     if company_id is not None:
         company = await db.get(Company, company_id)
+        if company is not None and not company.is_active:
+            company = None
     else:
         stmt = (
             select(Company)
@@ -356,10 +360,20 @@ async def _books_beginning_date(db: AsyncSession, company: Company) -> date:
     return first
 
 
-def _assert_period_open(fy: FiscalYear, _on_date: date) -> None:
-    """Reject mutations into a locked FiscalYear using the explicit FiscalYear.is_locked column."""
-    if fy.is_locked:
-        raise FiscalYearLockedError(f"Fiscal year {fy.label} is locked.")
+def _assert_period_open(fy: FiscalYear, on_date: date) -> None:
+    """Reject mutations into a closed/locked FiscalYear or on/before fy.lock_date."""
+    if fy.is_locked or getattr(fy, "is_closed", False):
+        raise FiscalYearLockedError(
+            f"Fiscal year {fy.label} is closed/locked.",
+            error_code="PERIOD_CLOSED",
+        )
+    lock_dt = getattr(fy, "lock_date", None)
+    if lock_dt is not None and on_date <= lock_dt:
+        raise FiscalYearLockedError(
+            f"Period is locked up to {lock_dt.isoformat()} in {fy.label}.",
+            error_code="PERIOD_LOCKED",
+            details={"lock_date": lock_dt.isoformat(), "fiscal_year": fy.label},
+        )
 
 
 async def get_active_company_and_fy(
@@ -513,6 +527,7 @@ async def get_company_context(
         country_code=company.country_code,
         state_code=company.state_code,
         gstin=company.gstin,
+        address=getattr(company, "address", None),
         base_currency=company.base_currency,
         number_format=company.number_format,
         fy_start_month=company.fy_start_month,
@@ -535,6 +550,7 @@ async def _fetch_posted_sums_by_ledger(
     conditions = [
         Voucher.company_id == company_id,
         Voucher.status == VoucherStatus.POSTED.value,
+        or_(Voucher.reference_no.is_(None), ~Voucher.reference_no.startswith("OPENING-CF:")),
     ]
     if before_date is not None:
         conditions.append(Voucher.voucher_date < before_date)
@@ -948,6 +964,10 @@ async def create_voucher(
     company_id: int | None = None,
     *,
     commit: bool = True,
+    source_ocr_doc_id: int | None = None,
+    source_recurring_id: int | None = None,
+    idempotency_key: str | None = None,
+    audit_reason: str | None = None,
 ) -> VoucherRead:
     if payload.status == VoucherStatus.CANCELLED:
         raise InvalidVoucherError(
@@ -1073,6 +1093,9 @@ async def create_voucher(
         if target_status == VoucherStatus.POSTED.value
         else target_status,
         version_seq=1,
+        source_ocr_doc_id=source_ocr_doc_id,
+        source_recurring_id=source_recurring_id,
+        idempotency_key=idempotency_key,
         lines=orm_lines,
     )
     db.add(voucher)
@@ -1085,6 +1108,7 @@ async def create_voucher(
         commit=commit,
         audit_action=AuditActionType.CREATE.value,
         audit_before=None,
+        audit_reason=audit_reason,
     )
 
     return await get_voucher(db, voucher.id, company_id=company.id)
@@ -1628,6 +1652,7 @@ async def get_ledger_statement(
             VoucherLine.ledger_id == ledger.id,
             Voucher.voucher_date >= eff_from,
             Voucher.voucher_date <= eff_to,
+            or_(Voucher.reference_no.is_(None), ~Voucher.reference_no.startswith("OPENING-CF:")),
         )
         .order_by(Voucher.voucher_date.asc(), Voucher.id.asc(), VoucherLine.id.asc())
     )

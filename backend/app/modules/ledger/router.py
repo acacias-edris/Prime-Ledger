@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.tenancy import get_active_company_id
 from app.models.ledger import AccountNature, VoucherStatus, VoucherType
 from app.modules.ledger import service
 from app.modules.ledger.schemas import (
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/api/v1", tags=["accounting"])
 @router.get("/company", response_model=CompanyContextRead)
 async def read_active_company(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> CompanyContextRead:
     return await service.get_company_context(db, company_id=company_id)
 
@@ -42,7 +43,7 @@ async def read_active_company(
 @router.get("/account-groups", response_model=list[AccountGroupRead])
 async def read_account_groups(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     as_of_date: Annotated[date | None, Query()] = None,
 ) -> list[AccountGroupRead]:
     return await service.list_account_groups(
@@ -53,7 +54,7 @@ async def read_account_groups(
 @router.get("/ledgers", response_model=list[LedgerRead])
 async def read_ledgers(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     group_id: Annotated[int | None, Query(ge=1)] = None,
     nature: Annotated[AccountNature | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
@@ -73,7 +74,7 @@ async def read_ledgers(
 async def create_ledger_endpoint(
     payload: LedgerCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> LedgerRead:
     return await service.create_ledger(db, payload, company_id=company_id)
 
@@ -83,7 +84,7 @@ async def update_ledger_endpoint(
     ledger_id: int,
     payload: LedgerUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> LedgerRead:
     return await service.update_ledger(db, ledger_id, payload, company_id=company_id)
 
@@ -91,7 +92,7 @@ async def update_ledger_endpoint(
 @router.get("/vouchers", response_model=DayBookReportRead)
 async def list_vouchers_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     voucher_type: Annotated[VoucherType | None, Query()] = None,
@@ -113,7 +114,7 @@ async def list_vouchers_endpoint(
 async def create_voucher_endpoint(
     payload: VoucherCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> VoucherRead:
     return await service.create_voucher(db, payload, company_id=company_id)
 
@@ -122,9 +123,20 @@ async def create_voucher_endpoint(
 async def get_voucher_endpoint(
     voucher_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> VoucherRead:
     return await service.get_voucher(db, voucher_id, company_id=company_id)
+
+
+@router.get("/vouchers/{voucher_id}/xray")
+async def get_voucher_xray_endpoint(
+    voucher_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+):
+    from app.modules.automation.xray_service import get_voucher_xray
+
+    return await get_voucher_xray(db, company_id, voucher_id)
 
 
 @router.put("/vouchers/{voucher_id}", response_model=VoucherRead)
@@ -132,7 +144,7 @@ async def update_voucher_endpoint(
     voucher_id: int,
     payload: VoucherUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> VoucherRead:
     return await service.update_voucher(db, voucher_id, payload, company_id=company_id)
 
@@ -141,9 +153,9 @@ async def update_voucher_endpoint(
 async def cancel_voucher_endpoint(
     voucher_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     payload: VoucherCancelRequest | None = None,
     create_reversal: Annotated[bool | None, Query()] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> VoucherCancelResponse:
     req = payload or VoucherCancelRequest()
     if create_reversal is not None:
@@ -158,7 +170,7 @@ async def cancel_voucher_endpoint(
 @router.get("/reports/dashboard-kpis", response_model=DashboardKPIsRead)
 async def read_dashboard_kpis(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> DashboardKPIsRead:
     return await service.get_dashboard_kpis(db, company_id=company_id)
 
@@ -166,7 +178,7 @@ async def read_dashboard_kpis(
 @router.get("/reports/day-book", response_model=DayBookReportRead)
 async def read_day_book(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     voucher_type: Annotated[VoucherType | None, Query()] = None,
@@ -188,7 +200,7 @@ async def read_day_book(
 async def read_ledger_statement(
     ledger_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
 ) -> LedgerStatementRead:
@@ -204,7 +216,7 @@ async def read_ledger_statement(
 @router.get("/reports/trial-balance", response_model=TrialBalanceReportRead)
 async def read_trial_balance(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     include_zero: Annotated[bool, Query()] = False,
@@ -221,7 +233,7 @@ async def read_trial_balance(
 @router.get("/reports/profit-loss", response_model=ProfitLossReportRead)
 async def read_profit_loss(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
 ) -> ProfitLossReportRead:
@@ -236,7 +248,7 @@ async def read_profit_loss(
 @router.get("/reports/balance-sheet", response_model=BalanceSheetReportRead)
 async def read_balance_sheet(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
     as_of_date: Annotated[date | None, Query()] = None,
     from_date: Annotated[date | None, Query()] = None,
 ) -> BalanceSheetReportRead:

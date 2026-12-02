@@ -3,7 +3,6 @@ import {
   BarChart3,
   BookOpen,
   Bot,
-  Building2,
   ChevronDown,
   FileCheck2,
   FilePlus2,
@@ -30,6 +29,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { CompanyContextDTO } from '../../lib/api'
+import { CompanySwitcher } from './CompanySwitcher'
 import {
   COMPANY_PROFILE,
   VOUCHER_TYPE_META,
@@ -138,8 +138,7 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'automation',
     label: 'Automation',
-    section: 'upcoming',
-    milestoneTag: 'M7',
+    section: 'core',
     icon: <Bot className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
 ]
@@ -156,6 +155,7 @@ export interface AppShellProps {
   mobileNavOpen: boolean
   onSetMobileNavOpen: (open: boolean) => void
   hidePrintLetterhead?: boolean
+  onNotify?: (message: string) => void
   children: ReactNode
 }
 
@@ -171,6 +171,7 @@ export function AppShell({
   mobileNavOpen,
   onSetMobileNavOpen,
   hidePrintLetterhead = false,
+  onNotify,
   children,
 }: AppShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -399,21 +400,7 @@ export function AppShell({
               <Menu className="h-5 w-5" strokeWidth={1.75} />
             </button>
 
-            <div className="flex min-w-0 min-h-[40px] items-center gap-2 rounded-md border border-border-input bg-surface px-2.5 py-1.5">
-              <Building2
-                className="hidden sm:block h-4 w-4 shrink-0 text-accent"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <div className="min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-2">
-                <span className="truncate text-[15px] sm:text-[14px] font-semibold leading-tight text-primary-text max-w-[160px] sm:max-w-[260px] md:max-w-none">
-                  {companyName}
-                </span>
-                <span className="shrink-0 code-mono text-[11px] font-semibold text-muted-text sm:rounded-sm sm:border sm:border-border-subtle sm:bg-muted sm:px-1.5 sm:py-0.5">
-                  {fyLabel}
-                </span>
-              </div>
-            </div>
+            <CompanySwitcher activeCompany={company} onNotify={onNotify ?? (() => {})} />
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

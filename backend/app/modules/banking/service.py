@@ -942,6 +942,9 @@ async def get_match_suggestions(
     open_book = await _fetch_open_book_lines(
         db, company.id, bank_account.ledger_id
     )
+    from app.modules.automation.rules_service import match_top_rule_for_line
+    from app.modules.banking.schemas import SuggestedRuleRead
+
     output: list[LineSuggestionsRead] = []
     for ln in lines:
         if (
@@ -953,6 +956,7 @@ async def get_match_suggestions(
                     statement_line_id=ln.id,
                     suggestions=[],
                     open_book_lines=[],
+                    suggested_rule=None,
                 )
             )
             continue
@@ -962,11 +966,25 @@ async def get_match_suggestions(
             bank_account.ledger_id,
             date_window_days=date_window_days,
         )
+        matched_rule = None
+        if ln.status == StatementLineStatus.UNRECONCILED.value:
+            rule_hit = await match_top_rule_for_line(db, company.id, ln)
+            if rule_hit is not None:
+                matched_rule = SuggestedRuleRead(
+                    rule_id=rule_hit.rule_id,
+                    rule_name=rule_hit.rule_name,
+                    priority=rule_hit.priority,
+                    target_ledger_id=rule_hit.target_ledger_id,
+                    target_ledger_name=rule_hit.target_ledger_name,
+                    explanation=rule_hit.explanation,
+                    default_gst_rate=rule_hit.default_gst_rate,
+                )
         output.append(
             LineSuggestionsRead(
                 statement_line_id=ln.id,
                 suggestions=suggestions,
                 open_book_lines=open_candidates,
+                suggested_rule=matched_rule,
             )
         )
     return output
@@ -1239,8 +1257,11 @@ async def quick_add_and_reconcile(
     statement_line_id: int,
     payload: QuickAddVoucherRequest,
     company_id: int | None = None,
+    *,
+    commit: bool = True,
 ) -> QuickAddVoucherResponse:
-    await begin_write_transaction(db)
+    if commit:
+        await begin_write_transaction(db)
     company = await ledger_service._get_company(db, company_id)
     await ledger_service._acquire_company_write_lock(db, company.id)
 
@@ -1370,9 +1391,10 @@ async def quick_add_and_reconcile(
         db.add(match)
         await db.flush()
         await _sync_statement_line_allocation(db, stmt_line, company.id)
-        await db.commit()
+        if commit:
+            await db.commit()
     except Exception:
-        if db.in_transaction():
+        if commit and db.in_transaction():
             await db.rollback()
         raise
 

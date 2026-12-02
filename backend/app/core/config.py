@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     frontend_origin: str = "http://localhost:5173,http://127.0.0.1:5173"
     sql_echo: bool = False
 
+    # Optional Milestone 6 India Automation & OCR Adapters
+    ocr_api_key: str | None = None
+    ocr_api_url: str | None = None
+    setu_client_id: str | None = None
+    setu_client_secret: str | None = None
+    setu_webhook_secret: str | None = None
+    gsp_api_key: str | None = None
+    uploads_dir: str = "uploads"
+
     @property
     def cors_origins(self) -> list[str]:
         return [

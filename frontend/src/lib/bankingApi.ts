@@ -2,6 +2,7 @@ import {
   ApiError,
   buildQuery,
   requestJson,
+  withTenantHeaders,
   type ApiVoucherType,
   type DrCr,
   type VoucherDTO,
@@ -24,7 +25,7 @@ export type StatementLineStatus =
   | 'RECONCILED'
   | 'IGNORED'
 
-export type StatementSourceType = 'CSV' | 'OFX'
+export type StatementSourceType = 'CSV' | 'OFX' | 'SETU_AA'
 
 export type MatchMethod = 'AUTO_REF' | 'MANUAL' | 'SPLIT'
 
@@ -131,10 +132,21 @@ export interface MatchCandidateDTO {
   match_reasons: string[]
 }
 
+export interface SuggestedRuleDTO {
+  rule_id: number
+  rule_name: string
+  priority: number
+  target_ledger_id: number
+  target_ledger_name: string
+  explanation: string
+  default_gst_rate: string | null
+}
+
 export interface LineSuggestionsDTO {
   statement_line_id: number
   suggestions: MatchCandidateDTO[]
   open_book_lines: MatchCandidateDTO[]
+  suggested_rule?: SuggestedRuleDTO | null
 }
 
 export interface AutoReconcileResponseDTO {
@@ -293,6 +305,7 @@ export const bankingApi = {
 
     const res = await fetch(`/api/v1/banking/accounts/${accountId}/import-csv`, {
       method: 'POST',
+      headers: withTenantHeaders(),
       body: formData,
     })
     if (!res.ok) {
@@ -367,7 +380,9 @@ export const bankingApi = {
 
   downloadBrsCsv: async (accountId: number, asOfDate?: string): Promise<void> => {
     const qs = buildQuery({ as_of_date: asOfDate })
-    const res = await fetch(`/api/v1/banking/accounts/${accountId}/brs/export-csv${qs}`)
+    const res = await fetch(`/api/v1/banking/accounts/${accountId}/brs/export-csv${qs}`, {
+      headers: withTenantHeaders(),
+    })
     if (!res.ok) {
       throw await parseErrorResponse(res)
     }

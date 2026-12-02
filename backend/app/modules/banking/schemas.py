@@ -151,10 +151,21 @@ class MatchCandidateRead(BaseModel):
     match_reasons: list[str]
 
 
+class SuggestedRuleRead(BaseModel):
+    rule_id: int
+    rule_name: str
+    priority: int
+    target_ledger_id: int
+    target_ledger_name: str
+    explanation: str
+    default_gst_rate: MoneyStr | None = None
+
+
 class LineSuggestionsRead(BaseModel):
     statement_line_id: int
     suggestions: list[MatchCandidateRead]
     open_book_lines: list[MatchCandidateRead]
+    suggested_rule: SuggestedRuleRead | None = None
 
 
 class AutoReconcileRequest(BaseModel):

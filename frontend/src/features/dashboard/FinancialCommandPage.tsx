@@ -16,6 +16,7 @@ import {
   Rows3,
   Rows4,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
@@ -50,6 +51,7 @@ export interface FinancialCommandPageProps {
   onOpenVoucher: (type: VoucherType) => void
   onEditVoucher?: (voucher: VoucherDTO) => void
   onOpenEditLog?: (voucher: VoucherDTO) => void
+  onOpenVoucherXRay?: (voucherId: number) => void
   onOpenLedgerStatement: (ledgerId: number) => void
   onNavigateReport: (navId: string) => void
   onNotify: (message: string) => void
@@ -105,6 +107,7 @@ export function FinancialCommandPage({
   onOpenVoucher,
   onEditVoucher,
   onOpenEditLog,
+  onOpenVoucherXRay,
   onOpenLedgerStatement,
   onNavigateReport,
   onNotify,
@@ -725,6 +728,16 @@ export function FinancialCommandPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  {onOpenVoucherXRay ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      onClick={() => onOpenVoucherXRay(selectedVoucher.id)}
+                    >
+                      X-Ray
+                    </Button>
+                  ) : null}
                   {onOpenEditLog ? (
                     <Button
                       variant="secondary"

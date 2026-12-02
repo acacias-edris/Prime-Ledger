@@ -213,6 +213,14 @@ class Voucher(Base):
             sqlite_where=text("status = 'POSTED' AND reversed_voucher_id IS NOT NULL"),
             postgresql_where=text("status = 'POSTED' AND reversed_voucher_id IS NOT NULL"),
         ),
+        Index(
+            "uq_vouchers_company_idempotency_key",
+            "company_id",
+            "idempotency_key",
+            unique=True,
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -236,6 +244,27 @@ class Voucher(Base):
     version_seq: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default="1"
     )
+    source_ocr_doc_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "ocr_documents.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_vouchers_source_ocr_doc_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+    source_recurring_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "recurring_templates.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_vouchers_source_recurring_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )

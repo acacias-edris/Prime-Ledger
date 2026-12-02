@@ -24,6 +24,8 @@ class FiscalYearRead(BaseModel):
     start_date: date
     end_date: date
     is_locked: bool
+    lock_date: date | None = None
+    is_closed: bool = False
 
 
 class CompanyContextRead(BaseModel):
@@ -35,6 +37,7 @@ class CompanyContextRead(BaseModel):
     country_code: str
     state_code: str
     gstin: str | None
+    address: str | None = None
     base_currency: str
     number_format: str
     fy_start_month: int
@@ -248,6 +251,8 @@ class VoucherRead(BaseModel):
     reversed_voucher_id: int | None
     version_seq: int = 1
     invoice_id: int | None = None
+    source_ocr_doc_id: int | None = None
+    source_recurring_id: int | None = None
     particulars: str
     total_debit: MoneyStr
     total_credit: MoneyStr

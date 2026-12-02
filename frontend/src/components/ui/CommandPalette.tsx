@@ -63,6 +63,7 @@ const WORKSPACE_COMMANDS = [
   { id: 'tax-einvoice', label: 'E-Invoice INV-01 v1.1', meta: '30-Day Window · Record IRN Lock' },
   { id: 'tax-tds', label: 'TDS & Form 26Q', meta: '194C/J/I/H/Q · ITNS 281 · Sec 206AA' },
   { id: 'audit-trail', label: 'Audit Trail (MCA Edit Log)', meta: 'SHA-256 Chain · v1/v2 Diffs' },
+  { id: 'automation', label: 'Automation Center', meta: 'OCR Inbox · Bank Rules · Recurring · Setu AA & GSP' },
 ]
 
 function getVoucherIcon(type: ApiVoucherType): ReactNode {

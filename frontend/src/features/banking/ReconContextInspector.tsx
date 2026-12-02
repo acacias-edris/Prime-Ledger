@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import {
   AlertCircle,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -39,6 +40,7 @@ import {
   useToggleIgnoreLine,
   useUnmatchAllocation,
 } from '../../hooks/useBanking'
+import { isManualOnlyRulesMode, useApplyRuleBatch } from '../../api/automation'
 import { Badge, type BadgeVariant } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -910,6 +912,7 @@ export function ReconContextInspector({
   const allocateMatches = useAllocateMatches()
   const unmatchAllocation = useUnmatchAllocation()
   const toggleIgnore = useToggleIgnoreLine()
+  const applyRuleBatch = useApplyRuleBatch()
 
   if (!selectedLine) {
     return (
@@ -938,6 +941,26 @@ export function ReconContextInspector({
   const suggestionData = suggestionsQuery.data
   const suggestions = suggestionData?.suggestions ?? []
   const openBookLines = suggestionData?.open_book_lines ?? []
+  const suggestedRule = !isManualOnlyRulesMode()
+    ? (suggestionData?.suggested_rule ?? null)
+    : null
+
+  const handleApplySuggestedRule = async () => {
+    if (!suggestedRule) return
+    setActionError(null)
+    try {
+      const res = await applyRuleBatch.mutateAsync([
+        { statement_line_id: selectedLine.id, rule_id: suggestedRule.rule_id },
+      ])
+      onNotify(
+        `Applied rule "${suggestedRule.rule_name}" & reconciled (${res.applied_count} voucher posted)`,
+      )
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to apply categorization rule.',
+      )
+    }
+  }
 
   const handleOneClickMatch = async (candidate: MatchCandidateDTO) => {
     setActionError(null)
@@ -1221,92 +1244,136 @@ export function ReconContextInspector({
                 <div className="h-20 rounded-md bg-muted animate-pulse" />
                 <div className="h-20 rounded-md bg-muted animate-pulse" />
               </div>
-            ) : suggestions.length === 0 ? (
-              <div className="rounded-md border border-border-subtle bg-muted px-4 py-6 text-center space-y-3">
-                <p className="text-[13px] font-medium text-primary-text">
-                  No scored book matches found within ±3 days.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onChangeTab('split')}
-                  >
-                    Split Allocation
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => onChangeTab('quick_add')}
-                  >
-                    Quick-Add Voucher
-                  </Button>
-                </div>
-              </div>
             ) : (
-              <div className="space-y-2.5">
-                {suggestions.map((cand) => (
-                  <div
-                    key={cand.voucher_line_id}
-                    className="rounded-md border border-border-subtle bg-surface p-3 space-y-2 hover:border-border-strong"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="code-mono text-[13px] font-semibold text-primary-text">
-                            {cand.voucher_number}
-                          </span>
+              <div className="space-y-3">
+                {suggestedRule && canMatchMore ? (
+                  <div className="rounded-md border border-accent/40 bg-accent-soft/40 p-3 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Badge
-                            variant={getScoreBadgeVariant(cand.score)}
-                            icon={<Sparkles className="h-3 w-3" strokeWidth={2} />}
+                            variant="accent"
+                            icon={<Bot className="h-3 w-3" strokeWidth={2} />}
                           >
-                            {cand.score}% Match
+                            Rule #{suggestedRule.priority}
                           </Badge>
+                          <span className="text-[13px] font-semibold text-primary-text">
+                            {suggestedRule.rule_name}
+                          </span>
+                          {suggestedRule.default_gst_rate ? (
+                            <span className="code-mono rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted-text">
+                              GST {suggestedRule.default_gst_rate}%
+                            </span>
+                          ) : null}
                         </div>
-                        <p className="mt-0.5 truncate text-[13px] font-medium text-primary-text">
-                          {cand.counterparty_name}
+                        <p className="text-[12.5px] font-medium text-primary-text">
+                          Target: {suggestedRule.target_ledger_name}
+                        </p>
+                        <p className="text-[12px] text-muted-text">
+                          {suggestedRule.explanation}
                         </p>
                       </div>
-
-                      <div className="text-right shrink-0">
-                        <p className="code-mono text-[13.5px] font-bold text-primary-text">
-                          {formatCurrency(cand.remaining_amount)}
-                        </p>
-                        <p className="code-mono text-[11.5px] text-muted-text">
-                          {formatDisplayDate(cand.voucher_date)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {cand.match_reasons.map((r) => (
-                          <span
-                            key={r}
-                            className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-text"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                        {cand.reference_no ? (
-                          <span className="code-mono text-[11px] text-muted-text">
-                            · {cand.reference_no}
-                          </span>
-                        ) : null}
-                      </div>
-
                       <Button
                         variant="primary"
                         size="sm"
-                        loading={allocateMatches.isPending}
-                        onClick={() => handleOneClickMatch(cand)}
-                        leftIcon={<CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />}
+                        loading={applyRuleBatch.isPending}
+                        onClick={handleApplySuggestedRule}
+                        leftIcon={<Sparkles className="h-3.5 w-3.5" strokeWidth={2} />}
                       >
-                        Match
+                        Apply Rule &amp; Reconcile
                       </Button>
                     </div>
                   </div>
-                ))}
+                ) : null}
+
+                {suggestions.length === 0 ? (
+                  <div className="rounded-md border border-border-subtle bg-muted px-4 py-6 text-center space-y-3">
+                    <p className="text-[13px] font-medium text-primary-text">
+                      No scored book matches found within ±3 days.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onChangeTab('split')}
+                      >
+                        Split Allocation
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => onChangeTab('quick_add')}
+                      >
+                        Quick-Add Voucher
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {suggestions.map((cand) => (
+                      <div
+                        key={cand.voucher_line_id}
+                        className="rounded-md border border-border-subtle bg-surface p-3 space-y-2 hover:border-border-strong"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="code-mono text-[13px] font-semibold text-primary-text">
+                                {cand.voucher_number}
+                              </span>
+                              <Badge
+                                variant={getScoreBadgeVariant(cand.score)}
+                                icon={<Sparkles className="h-3 w-3" strokeWidth={2} />}
+                              >
+                                {cand.score}% Match
+                              </Badge>
+                            </div>
+                            <p className="mt-0.5 truncate text-[13px] font-medium text-primary-text">
+                              {cand.counterparty_name}
+                            </p>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <p className="code-mono text-[13.5px] font-bold text-primary-text">
+                              {formatCurrency(cand.remaining_amount)}
+                            </p>
+                            <p className="code-mono text-[11.5px] text-muted-text">
+                              {formatDisplayDate(cand.voucher_date)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {cand.match_reasons.map((r) => (
+                              <span
+                                key={r}
+                                className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-text"
+                              >
+                                {r}
+                              </span>
+                            ))}
+                            {cand.reference_no ? (
+                              <span className="code-mono text-[11px] text-muted-text">
+                                · {cand.reference_no}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            loading={allocateMatches.isPending}
+                            onClick={() => handleOneClickMatch(cand)}
+                            leftIcon={<CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />}
+                          >
+                            Match
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )
           ) : activeTab === 'split' ? (

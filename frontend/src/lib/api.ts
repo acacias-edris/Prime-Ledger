@@ -19,6 +19,8 @@ export interface FiscalYearDTO {
   start_date: string
   end_date: string
   is_locked: boolean
+  lock_date?: string | null
+  is_closed?: boolean
 }
 
 export interface CompanyContextDTO {
@@ -28,10 +30,43 @@ export interface CompanyContextDTO {
   country_code: string
   state_code: string
   gstin: string | null
+  address?: string | null
   base_currency: string
   number_format: string
   fy_start_month: number
   active_fiscal_year: FiscalYearDTO
+}
+
+export interface CompanyListItemDTO {
+  id: number
+  name: string
+  legal_name: string
+  gstin: string | null
+  state_code: string
+  address?: string | null
+  base_currency: string
+  number_format: string
+  active_fiscal_year: FiscalYearDTO
+}
+
+export interface CompanyCreatePayload {
+  name: string
+  legal_name: string
+  gstin?: string | null
+  state_code: string
+  fy_start_year: number
+  address?: string | null
+}
+
+export interface FiscalYearCarryForwardDTO {
+  source_fy_id: number
+  target_fy_id: number
+  opening_voucher_id: number
+  opening_voucher_number: string
+  net_profit_transferred: string
+  total_opening_dr: string
+  total_opening_cr: string
+  difference: string
 }
 
 export interface AccountGroupDTO {
@@ -364,6 +399,39 @@ export class ApiError extends Error {
 }
 
 const API_BASE = '/api/v1'
+export const ACTIVE_COMPANY_STORAGE_KEY = 'lp_active_company_id'
+
+export function getActiveCompanyId(): number | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_COMPANY_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = Number.parseInt(raw, 10)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function setActiveCompanyId(companyId: number | null): void {
+  try {
+    if (companyId === null) {
+      window.localStorage.removeItem(ACTIVE_COMPANY_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(ACTIVE_COMPANY_STORAGE_KEY, String(companyId))
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function withTenantHeaders(headers?: HeadersInit): Headers {
+  const merged = new Headers(headers)
+  const cid = getActiveCompanyId()
+  if (cid !== null && !merged.has('X-Company-Id')) {
+    merged.set('X-Company-Id', String(cid))
+  }
+  return merged
+}
 
 export function buildQuery(
   params: Record<string, string | number | boolean | undefined | null>,
@@ -379,12 +447,13 @@ export function buildQuery(
 }
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = withTenantHeaders(init?.headers)
+  if (!headers.has('Content-Type') && !(init?.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json')
+  }
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+    headers,
   })
 
   if (!res.ok) {
@@ -515,7 +584,10 @@ export const auditApi = {
     to_date?: string
     search?: string
   }) => {
-    const res = await fetch(`${API_BASE}/audit-logs/export-csv${buildQuery(params ?? {})}`)
+    const res = await fetch(
+      `${API_BASE}/audit-logs/export-csv${buildQuery(params ?? {})}`,
+      { headers: withTenantHeaders() },
+    )
     if (!res.ok) {
       throw new ApiError(`Export failed (${res.status})`, res.status)
     }
@@ -529,4 +601,39 @@ export const auditApi = {
     link.remove()
     window.URL.revokeObjectURL(url)
   },
+}
+
+export const coreApi = {
+  listCompanies: () => requestJson<CompanyListItemDTO[]>('/companies'),
+
+  createCompany: (payload: CompanyCreatePayload) =>
+    requestJson<CompanyListItemDTO>('/companies', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listFiscalYears: () => requestJson<FiscalYearDTO[]>('/fiscal-years'),
+
+  createFiscalYear: (fyStartYear: number) =>
+    requestJson<FiscalYearDTO>('/fiscal-years', {
+      method: 'POST',
+      body: JSON.stringify({ fy_start_year: fyStartYear }),
+    }),
+
+  lockFiscalYear: (
+    fyId: number,
+    payload: { lock_date?: string | null; is_closed?: boolean | null; reason?: string | null },
+  ) =>
+    requestJson<FiscalYearDTO>(`/fiscal-years/${fyId}/lock`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  carryForwardFiscalYear: (fyId: number, targetFiscalYearId?: number | null) =>
+    requestJson<FiscalYearCarryForwardDTO>(`/fiscal-years/${fyId}/carry-forward`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target_fiscal_year_id: targetFiscalYearId ?? null,
+      }),
+    }),
 }

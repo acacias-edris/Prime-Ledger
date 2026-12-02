@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, buildQuery, requestJson } from '../lib/api'
+import { ApiError, buildQuery, requestJson, withTenantHeaders } from '../lib/api'
 import { ACCOUNTING_KEYS } from './useAccounting'
 import { GST_INVENTORY_KEYS } from '../api/gstInventory'
 
@@ -482,6 +482,7 @@ export const indiaTaxApi = {
   downloadGstr1Json: async (period: string, strict = true): Promise<void> => {
     const res = await fetch(
       `/api/v1/tax/india/gstr1/${encodeURIComponent(period)}/export-json${buildQuery({ strict })}`,
+      { headers: withTenantHeaders() },
     )
     if (!res.ok) throw await parseFetchError(res)
     const blob = await res.blob()
@@ -497,7 +498,7 @@ export const indiaTaxApi = {
     fd.append('file', file)
     const res = await fetch(
       `/api/v1/tax/india/gstr2b/${encodeURIComponent(period)}/import-json${buildQuery({ tolerance })}`,
-      { method: 'POST', body: fd },
+      { method: 'POST', headers: withTenantHeaders(), body: fd },
     )
     if (!res.ok) throw await parseFetchError(res)
     return (await res.json()) as Gstr2bImportResponseDTO
@@ -520,6 +521,7 @@ export const indiaTaxApi = {
   downloadGstr2bMismatchCsv: async (period: string, tolerance = '1.0000'): Promise<void> => {
     const res = await fetch(
       `/api/v1/tax/india/gstr2b/${encodeURIComponent(period)}/export-mismatch-csv${buildQuery({ tolerance })}`,
+      { headers: withTenantHeaders() },
     )
     if (!res.ok) throw await parseFetchError(res)
     const text = await res.text()
@@ -582,6 +584,7 @@ export const indiaTaxApi = {
   downloadForm26qCsv: async (quarter: TdsQuarter, fiscalYearId?: number): Promise<void> => {
     const res = await fetch(
       `/api/v1/tax/india/tds/form-26q/export-csv${buildQuery({ quarter, fiscal_year_id: fiscalYearId })}`,
+      { headers: withTenantHeaders() },
     )
     if (!res.ok) throw await parseFetchError(res)
     const text = await res.text()

@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.tenancy import get_active_company_id
 from app.models.banking import CsvPreset, StatementLineStatus
 from app.modules.banking import service
 from app.modules.banking.exceptions import CsvParseError, PayloadTooLargeError
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/api/v1/banking", tags=["banking"])
 @router.get("/accounts", response_model=list[BankAccountRead])
 async def read_bank_accounts(
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> list[BankAccountRead]:
     return await service.list_bank_accounts(db, company_id=company_id)
 
@@ -46,7 +47,7 @@ async def read_bank_accounts(
 async def create_bank_account_endpoint(
     payload: BankAccountCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> BankAccountRead:
     return await service.create_bank_account(db, payload, company_id=company_id)
 
@@ -61,10 +62,10 @@ async def import_csv_endpoint(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     file: Annotated[UploadFile, File(...)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     preset: Annotated[CsvPreset | None, Form()] = None,
     auto_reconcile: Annotated[bool | None, Form()] = None,
     date_window_days: Annotated[int | None, Form(ge=0, le=30)] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> ImportStatementResponse:
     # Support both multipart Form fields and Query parameters cleanly
     qp = request.query_params
@@ -134,11 +135,11 @@ async def import_csv_endpoint(
 async def read_statement_lines(
     account_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     line_status: Annotated[StatementLineStatus | None, Query(alias="status")] = None,
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> StatementLinesPageRead:
     return await service.list_statement_lines(
         db,
@@ -157,9 +158,9 @@ async def read_statement_lines(
 async def read_match_suggestions(
     account_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     statement_line_id: Annotated[int | None, Query(ge=1)] = None,
     date_window_days: Annotated[int, Query(ge=0, le=30)] = 3,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[LineSuggestionsRead]:
     return await service.get_match_suggestions(
         db,
@@ -176,8 +177,8 @@ async def read_match_suggestions(
 async def auto_reconcile_endpoint(
     account_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     payload: AutoReconcileRequest | None = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> AutoReconcileResponse:
     req = payload or AutoReconcileRequest()
     return await service.auto_reconcile_statement(
@@ -194,7 +195,7 @@ async def auto_reconcile_endpoint(
 async def allocate_matches_endpoint(
     payload: AllocateMatchesRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> BankStatementLineRead:
     return await service.allocate_matches(db, payload, company_id=company_id)
 
@@ -203,7 +204,7 @@ async def allocate_matches_endpoint(
 async def unmatch_allocation_endpoint(
     match_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> BankStatementLineRead:
     return await service.unmatch_allocation(db, match_id, company_id=company_id)
 
@@ -217,7 +218,7 @@ async def quick_add_endpoint(
     statement_line_id: int,
     payload: QuickAddVoucherRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> QuickAddVoucherResponse:
     return await service.quick_add_and_reconcile(
         db, statement_line_id, payload, company_id=company_id
@@ -232,7 +233,7 @@ async def ignore_statement_line_endpoint(
     statement_line_id: int,
     payload: IgnoreStatementLineRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    company_id: Annotated[int | None, Query(ge=1)] = None,
+    company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> BankStatementLineRead:
     return await service.set_statement_line_ignored(
         db, statement_line_id, payload.is_ignored, company_id=company_id
@@ -243,8 +244,8 @@ async def ignore_statement_line_endpoint(
 async def read_brs_report(
     account_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     as_of_date: Annotated[date | None, Query()] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> BrsReportRead:
     return await service.compute_brs(
         db, account_id, as_of_date=as_of_date, company_id=company_id
@@ -255,8 +256,8 @@ async def read_brs_report(
 async def export_brs_csv_endpoint(
     account_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
     as_of_date: Annotated[date | None, Query()] = None,
-    company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> StreamingResponse:
     csv_text, filename = await service.export_brs_csv(
         db, account_id, as_of_date=as_of_date, company_id=company_id

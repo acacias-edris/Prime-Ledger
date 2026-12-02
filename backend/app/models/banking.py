@@ -67,6 +67,7 @@ class StatementLineStatus(StrEnum):
 class StatementSourceType(StrEnum):
     CSV = "CSV"
     OFX = "OFX"
+    SETU_AA = "SETU_AA"
 
 
 class MatchMethod(StrEnum):
@@ -194,7 +195,7 @@ class BankStatementLine(Base):
             name="valid_status",
         ),
         CheckConstraint(
-            "source_type IN ('CSV','OFX')",
+            "source_type IN ('CSV','OFX','SETU_AA')",
             name="valid_source_type",
         ),
         CheckConstraint(

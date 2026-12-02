@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Ban, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search } from 'lucide-react'
+import { Ban, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { ApiVoucherStatus, ApiVoucherType, VoucherDTO } from '../../lib/api'
 import type { VoucherType } from '../../lib/dummyData'
@@ -24,6 +24,7 @@ export interface DayBookViewProps {
   onOpenVoucher: (type: VoucherType) => void
   onEditVoucher: (voucher: VoucherDTO) => void
   onOpenEditLog: (voucher: VoucherDTO) => void
+  onOpenVoucherXRay?: (voucherId: number) => void
   onOpenLedgerStatement: (ledgerId: number) => void
   onNotify: (message: string) => void
 }
@@ -34,6 +35,7 @@ export function DayBookView({
   onOpenVoucher,
   onEditVoucher,
   onOpenEditLog,
+  onOpenVoucherXRay,
   onOpenLedgerStatement,
   onNotify,
 }: DayBookViewProps) {
@@ -109,6 +111,20 @@ export function DayBookView({
               >
                 {row.original.voucher_number}
               </span>
+              {onOpenVoucherXRay ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenVoucherXRay(row.original.id)
+                  }}
+                  title="Inspect Glass-Box X-Ray"
+                  className="inline-flex items-center gap-0.5 rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-muted-text hover:border-accent hover:text-accent cursor-pointer"
+                >
+                  <Sparkles className="h-2.5 w-2.5" strokeWidth={2} />
+                  X-Ray
+                </button>
+              ) : null}
               {ver > 1 ? (
                 <button
                   type="button"
@@ -206,7 +222,7 @@ export function DayBookView({
         },
       },
     ],
-    [onOpenEditLog],
+    [onOpenEditLog, onOpenVoucherXRay],
   )
 
   return (
@@ -355,6 +371,16 @@ export function DayBookView({
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {onOpenVoucherXRay ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  onClick={() => onOpenVoucherXRay(selectedVoucher.id)}
+                >
+                  X-Ray
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
                 size="sm"

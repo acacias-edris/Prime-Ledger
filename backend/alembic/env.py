@@ -14,6 +14,11 @@ from app.core.database import Base
 from app.core.money import MoneyNumeric18_4
 import app.models  # noqa: F401 - register all SQLAlchemy models on Base.metadata
 from app.models.audit import AuditLog  # noqa: F401
+from app.models.automation import (  # noqa: F401
+    CategorizationRule,
+    OcrDocument,
+    RecurringTemplate,
+)
 
 config = context.config
 settings = get_settings()

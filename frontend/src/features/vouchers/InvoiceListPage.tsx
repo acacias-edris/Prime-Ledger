@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   X,
   XCircle,
 } from 'lucide-react'
@@ -81,6 +82,7 @@ export interface InvoiceListPageProps {
   onNewInvoice: (type: InvoiceType, originalId?: number) => void
   onEditInvoice: (invoiceId: number) => void
   onOpenEditLog: (invoice: InvoiceListItemDTO) => void
+  onOpenVoucherXRay?: (voucherId: number) => void
   onPrintInvoice: (invoiceId: number) => void
   onNotify: (message: string) => void
 }
@@ -91,6 +93,7 @@ export function InvoiceListPage({
   onNewInvoice,
   onEditInvoice,
   onOpenEditLog,
+  onOpenVoucherXRay,
   onPrintInvoice,
   onNotify,
 }: InvoiceListPageProps) {
@@ -357,6 +360,21 @@ export function InvoiceListPage({
           const irnLocked = Boolean(inv.irn)
           return (
             <div className="inline-flex items-center justify-end gap-1">
+              {inv.voucher_id && onOpenVoucherXRay ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="Voucher Glass-Box X-Ray"
+                  aria-label={`Voucher X-Ray for ${inv.invoice_number}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (inv.voucher_id) onOpenVoucherXRay(inv.voucher_id)
+                  }}
+                  className="h-8 px-2"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="sm"
@@ -468,7 +486,16 @@ export function InvoiceListPage({
         },
       },
     ],
-    [copiedId, onEditInvoice, onNewInvoice, onNotify, onOpenEditLog, onPrintInvoice, postDraft],
+    [
+      copiedId,
+      onEditInvoice,
+      onNewInvoice,
+      onNotify,
+      onOpenEditLog,
+      onOpenVoucherXRay,
+      onPrintInvoice,
+      postDraft,
+    ],
   )
 
   const table = useTable({

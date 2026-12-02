@@ -28,6 +28,10 @@ class AuditEntityType(StrEnum):
     VOUCHER = "VOUCHER"
     INVOICE = "INVOICE"
     LEDGER = "LEDGER"
+    FISCAL_YEAR = "FISCAL_YEAR"
+    BANK_RULE = "BANK_RULE"
+    RECURRING_TEMPLATE = "RECURRING_TEMPLATE"
+    OCR_DOCUMENT = "OCR_DOCUMENT"
 
 
 class AuditActionType(StrEnum):
