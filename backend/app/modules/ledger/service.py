@@ -26,6 +26,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import ZERO, MoneyNumeric18_4, quantize_money
+from app.models.banking import ReconciliationMatch
 from app.models.company import Company, FiscalYear
 from app.models.ledger import (
     AccountGroup,
@@ -39,6 +40,7 @@ from app.models.ledger import (
     VoucherType,
 )
 from app.modules.ledger.exceptions import (
+    AccountingError,
     ConcurrencyConflictError,
     DuplicateResourceError,
     FiscalYearLockedError,
@@ -79,6 +81,7 @@ VOUCHER_TYPE_PREFIX: dict[VoucherType, str] = {
     VoucherType.PURCHASE: "PUR",
     VoucherType.CREDIT_NOTE: "CN",
     VoucherType.DEBIT_NOTE: "DN",
+    VoucherType.TAX_SETOFF: "STF",
 }
 
 # CGST Rule 46(b): max 16 chars, alphanumeric plus '-' and '/'
@@ -634,6 +637,9 @@ async def list_ledgers(
                 closing_dr_cr=side,
                 party_gstin=ledger.party_gstin,
                 party_state_code=ledger.party_state_code,
+                party_pan=ledger.party_pan,
+                deductee_type=ledger.deductee_type,
+                default_tds_section_id=ledger.default_tds_section_id,
                 credit_days=ledger.credit_days,
                 is_system_ledger=ledger.is_system_ledger,
                 is_active=ledger.is_active,
@@ -674,6 +680,9 @@ async def create_ledger(
         party_state_code=payload.party_state_code.strip()
         if payload.party_state_code
         else None,
+        party_pan=payload.party_pan.strip().upper() if payload.party_pan else None,
+        deductee_type=payload.deductee_type,
+        default_tds_section_id=payload.default_tds_section_id,
         credit_days=payload.credit_days,
         is_system_ledger=False,
         is_active=True,
@@ -712,6 +721,9 @@ async def create_ledger(
         closing_dr_cr=side,
         party_gstin=ledger.party_gstin,
         party_state_code=ledger.party_state_code,
+        party_pan=ledger.party_pan,
+        deductee_type=ledger.deductee_type,
+        default_tds_section_id=ledger.default_tds_section_id,
         credit_days=ledger.credit_days,
         is_system_ledger=ledger.is_system_ledger,
         is_active=ledger.is_active,
@@ -924,6 +936,23 @@ async def cancel_voucher(
 
     if not payload.create_reversal:
         _assert_period_open(voucher_fy, voucher.voucher_date)
+        vline_ids = [ln.id for ln in voucher.lines]
+        if vline_ids:
+            recon_match_id = (
+                await db.execute(
+                    select(ReconciliationMatch.id).where(
+                        ReconciliationMatch.company_id == company.id,
+                        ReconciliationMatch.voucher_line_id.in_(vline_ids),
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if recon_match_id is not None:
+                raise AccountingError(
+                    f"Voucher {voucher.voucher_number} is reconciled against a bank statement line; "
+                    "unmatch its bank reconciliation allocations before cancelling.",
+                    status_code=409,
+                    error_code="VOUCHER_RECONCILED",
+                )
         voucher.status = VoucherStatus.CANCELLED.value
         if reason_note:
             voucher.narration = f"{voucher.narration}{reason_note}"[:500]

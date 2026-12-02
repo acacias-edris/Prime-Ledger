@@ -239,6 +239,7 @@ export function DayBookView({
               <option value="PURCHASE">Purchase (F9)</option>
               <option value="CREDIT_NOTE">Credit Note</option>
               <option value="DEBIT_NOTE">Debit Note</option>
+              <option value="TAX_SETOFF">Tax Set-Off (GSTR-3B)</option>
             </select>
             <select
               aria-label="Filter voucher status"

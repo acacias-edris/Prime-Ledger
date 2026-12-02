@@ -57,6 +57,12 @@ class VoucherType(StrEnum):
     PURCHASE = "PURCHASE"
     CREDIT_NOTE = "CREDIT_NOTE"
     DEBIT_NOTE = "DEBIT_NOTE"
+    TAX_SETOFF = "TAX_SETOFF"
+
+
+class DeducteeType(StrEnum):
+    INDIVIDUAL_HUF = "INDIVIDUAL_HUF"
+    COMPANY_OTHER = "COMPANY_OTHER"
 
 
 class VoucherStatus(StrEnum):
@@ -115,6 +121,10 @@ class Ledger(Base):
         CheckConstraint("opening_balance >= 0", name="opening_balance_non_negative"),
         CheckConstraint("opening_dr_cr IN ('DR', 'CR')", name="valid_opening_dr_cr"),
         CheckConstraint("credit_days >= 0", name="non_negative_credit_days"),
+        CheckConstraint(
+            "deductee_type IN ('INDIVIDUAL_HUF', 'COMPANY_OTHER')",
+            name="valid_deductee_type",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -132,6 +142,22 @@ class Ledger(Base):
     opening_dr_cr: Mapped[str] = mapped_column(String(2), nullable=False, default="DR")
     party_gstin: Mapped[str | None] = mapped_column(String(32), nullable=True)
     party_state_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    party_pan: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    deductee_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=DeducteeType.COMPANY_OTHER.value,
+        server_default=DeducteeType.COMPANY_OTHER.value,
+    )
+    default_tds_section_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "tds_sections.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_ledgers_default_tds_section_id",
+        ),
+        nullable=True,
+    )
     credit_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_system_ledger: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
@@ -166,7 +192,7 @@ class Voucher(Base):
         ),
         CheckConstraint(
             "voucher_type IN ('CONTRA', 'PAYMENT', 'RECEIPT', 'JOURNAL', "
-            "'SALES', 'PURCHASE', 'CREDIT_NOTE', 'DEBIT_NOTE')",
+            "'SALES', 'PURCHASE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'TAX_SETOFF')",
             name="valid_voucher_type",
         ),
         CheckConstraint(

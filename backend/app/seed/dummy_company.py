@@ -18,6 +18,7 @@ from app.models.invoicing import Invoice, InvoiceStatus, InvoiceType, SupplyType
 from app.models.ledger import (
     AccountGroup,
     AccountNature,
+    DeducteeType,
     DrCr,
     Ledger,
     Voucher,
@@ -26,6 +27,7 @@ from app.models.ledger import (
     VoucherStatus,
     VoucherType,
 )
+from app.models.tax_compliance import TdsSection, TdsThresholdBasis
 from app.modules.invoicing import service as invoicing_service
 from app.modules.invoicing.schemas import InvoiceCreate, InvoiceLineCreate
 
@@ -80,8 +82,8 @@ SEED_20_LEDGERS: list[
     # Assets & Input Tax Credits (Opening DR = 5,600,000.0000)
     ("1001", "Cash-in-Hand (Head Office)", "GRP-CASH", "150000.0000", DrCr.DR, None, None, 0, True),
     ("1010", "HDFC Bank Current A/c", "GRP-BANK", "1350000.0000", DrCr.DR, None, None, 0, True),
-    ("1101", "Apex Industrial Electricals Pvt. Ltd.", "GRP-DEBT", "640000.0000", DrCr.DR, "09AAACA1111A1Z1", "09", 30, False),
-    ("1102", "Western Valves & Fittings LLP", "GRP-DEBT", "420000.0000", DrCr.DR, "27AAACW2222B1Z2", "27", 45, False),
+    ("1101", "Apex Industrial Electricals Pvt. Ltd.", "GRP-DEBT", "640000.0000", DrCr.DR, "09AAACA1111A1ZQ", "09", 30, False),
+    ("1102", "Western Valves & Fittings LLP", "GRP-DEBT", "420000.0000", DrCr.DR, "27AAACW2222B1ZY", "27", 45, False),
     ("1201", "Stock-in-Hand — Hardware & Copper", "GRP-STCK", "950000.0000", DrCr.DR, None, None, 0, False),
     ("1301", "Plant & Machinery", "GRP-FA", "1640000.0000", DrCr.DR, None, None, 0, False),
     ("2111", "Input CGST 9%", "GRP-DUTY", "120000.0000", DrCr.DR, None, None, 0, True),
@@ -89,8 +91,8 @@ SEED_20_LEDGERS: list[
     ("2113", "Input IGST 18%", "GRP-DUTY", "210000.0000", DrCr.DR, None, None, 0, True),
     # Equity, Liabilities & Output Tax (Opening CR = 5,600,000.0000)
     ("3001", "Share Capital — Equity", "GRP-CAP", "4600000.0000", DrCr.CR, None, None, 0, True),
-    ("2001", "Mahavir Copper Industries", "GRP-CRED", "620000.0000", DrCr.CR, "09AAACM3333C1Z3", "09", 30, False),
-    ("2002", "Kalyani Freight & Logistics", "GRP-CRED", "290000.0000", DrCr.CR, "07AAACK4444D1Z4", "07", 15, False),
+    ("2001", "Mahavir Copper Industries", "GRP-CRED", "620000.0000", DrCr.CR, "09AAACM3333C1ZY", "09", 30, False),
+    ("2002", "Kalyani Freight & Logistics", "GRP-CRED", "290000.0000", DrCr.CR, "07AAACK4444D1ZW", "07", 15, False),
     ("2101", "Output CGST 9%", "GRP-DUTY", "30000.0000", DrCr.CR, None, None, 0, True),
     ("2102", "Output SGST 9%", "GRP-DUTY", "30000.0000", DrCr.CR, None, None, 0, True),
     ("2103", "Output IGST 18%", "GRP-DUTY", "30000.0000", DrCr.CR, None, None, 0, True),
@@ -350,6 +352,7 @@ async def seed_dummy_company(
     db: AsyncSession,
     *,
     include_milestone3: bool = False,
+    include_milestone5: bool | None = None,
 ) -> dict[str, int]:
     """
     Idempotently seeds Bharat Hardware & Exports Pvt. Ltd. (FY 2026-27),
@@ -615,6 +618,11 @@ async def seed_dummy_company(
     if include_milestone3:
         m3_summary = await seed_milestone3_data(db, company_id=company.id)
         summary.update(m3_summary)
+
+    run_m5 = include_milestone3 if include_milestone5 is None else include_milestone5
+    if run_m5:
+        m5_summary = await seed_milestone5_data(db, company_id=company.id)
+        summary.update(m5_summary)
 
     return summary
 
@@ -1011,9 +1019,209 @@ async def seed_milestone3_data(
     }
 
 
+M5_LEDGERS: list[
+    tuple[str, str, str, str, DrCr, str | None, str | None, int, bool]
+] = [
+    ("2120", "GST Electronic Cash Ledger Payable", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2141", "TDS Payable — 194C", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2142", "TDS Payable — 194J", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2143", "TDS Payable — 194I", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2144", "TDS Payable — 194H", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+    ("2145", "TDS Payable — 194Q", "GRP-DUTY", "0.0000", DrCr.CR, None, None, 0, True),
+]
+
+
+async def seed_milestone5_data(
+    db: AsyncSession, *, company_id: int | None = None
+) -> dict[str, int]:
+    """Idempotently seeds Milestone 5 GST Cash/TDS payable ledgers, vendor PANs, and default TDS sections."""
+    if company_id is not None:
+        company = await db.get(Company, company_id)
+    else:
+        company = (
+            await db.execute(
+                select(Company).where(Company.legal_name == SEED_COMPANY_NAME)
+            )
+        ).scalar_one_or_none()
+    if company is None:
+        raise RuntimeError("Seed company missing; run seed_dummy_company first.")
+
+    groups = {
+        g.code: g
+        for g in (
+            await db.execute(
+                select(AccountGroup).where(AccountGroup.company_id == company.id)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    duty_grp = groups.get("GRP-DUTY")
+    if duty_grp is None:
+        raise RuntimeError("GRP-DUTY group missing; run seed_dummy_company first.")
+
+    ledgers = list(
+        (await db.execute(select(Ledger).where(Ledger.company_id == company.id)))
+        .scalars()
+        .all()
+    )
+    by_code = {l.code: l for l in ledgers}
+    by_name = {l.name: l for l in ledgers}
+
+    m5_ledgers_created = 0
+    for (
+        code,
+        name,
+        _grp,
+        open_bal,
+        dr_cr,
+        p_gstin,
+        p_state,
+        c_days,
+        is_sys,
+    ) in M5_LEDGERS:
+        if code in by_code or name in by_name:
+            existing = by_code.get(code) or by_name[name]
+            by_code[code] = existing
+            by_name[name] = existing
+            continue
+        ldg = Ledger(
+            company_id=company.id,
+            group_id=duty_grp.id,
+            code=code,
+            name=name,
+            opening_balance=quantize_money(open_bal),
+            opening_dr_cr=dr_cr.value,
+            party_gstin=p_gstin,
+            party_state_code=p_state,
+            credit_days=c_days,
+            is_system_ledger=is_sys,
+            is_active=True,
+        )
+        db.add(ldg)
+        await db.flush()
+        by_code[code] = ldg
+        by_name[name] = ldg
+        m5_ledgers_created += 1
+
+    # Upgrade legacy synthetic GSTINs on already-seeded DBs to valid Mod-36 GSTINs + add synthetic PANs
+    gstin_upgrades = {
+        "09AAACA1111A1Z1": "09AAACA1111A1ZQ",
+        "27AAACW2222B1Z2": "27AAACW2222B1ZY",
+        "09AAACM3333C1Z3": "09AAACM3333C1ZY",
+        "07AAACK4444D1Z4": "07AAACK4444D1ZW",
+    }
+    party_updates: dict[str, tuple[str | None, str, str]] = {
+        "1101": ("09AAACA1111A1ZQ", "AAACA1111A", DeducteeType.COMPANY_OTHER.value),
+        "1102": ("27AAACW2222B1ZY", "AAACW2222B", DeducteeType.COMPANY_OTHER.value),
+        "1111": ("09AAACT0001A1ZC", "AAACT0001A", DeducteeType.COMPANY_OTHER.value),
+        "1112": ("27AAACT0002B1ZB", "AAACT0002B", DeducteeType.COMPANY_OTHER.value),
+        "2001": ("09AAACM3333C1ZY", "AAACM3333C", DeducteeType.COMPANY_OTHER.value),
+        "2002": ("07AAACK4444D1ZW", "AAACK4444D", DeducteeType.COMPANY_OTHER.value),
+        "2011": ("09AAACT0003C1Z6", "AAACT0003C", DeducteeType.COMPANY_OTHER.value),
+    }
+    for code, (valid_gstin, pan, d_type) in party_updates.items():
+        ldg = by_code.get(code)
+        if ldg is not None:
+            if valid_gstin and ldg.party_gstin != valid_gstin:
+                ldg.party_gstin = valid_gstin
+            if not ldg.party_pan:
+                ldg.party_pan = pan
+            if not ldg.deductee_type:
+                ldg.deductee_type = d_type
+
+    # Keep party_gstin_snapshot valid on previously seeded sample invoices if any used legacy placeholder strings
+    for old_g, new_g in gstin_upgrades.items():
+        inv_rows = list(
+            (
+                await db.execute(
+                    select(Invoice).where(
+                        Invoice.company_id == company.id,
+                        Invoice.party_gstin_snapshot == old_g,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for inv in inv_rows:
+            inv.party_gstin_snapshot = new_g
+
+    await db.flush()
+
+    eff_date = date(2026, 4, 1)
+    existing_sections = {
+        (s.section_code, s.effective_from): s
+        for s in (
+            await db.execute(
+                select(TdsSection).where(TdsSection.company_id == company.id)
+            )
+        )
+        .scalars()
+        .all()
+    }
+
+    tds_specs = [
+        ("194C", "Payments to Contractors & Sub-Contractors", "1.0000", "2.0000", "20.0000", "30000.0000", "100000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194C"),
+        ("194J(a)", "Fees for Technical Services / Call Centre", "2.0000", "2.0000", "20.0000", "0.0000", "30000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194J"),
+        ("194J(b)", "Fees for Professional Services / Royalty", "10.0000", "10.0000", "20.0000", "0.0000", "30000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194J"),
+        ("194I(b)", "Rent — Land, Building or Furniture", "10.0000", "10.0000", "20.0000", "0.0000", "240000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194I"),
+        ("194H", "Commission or Brokerage", "2.0000", "2.0000", "20.0000", "0.0000", "15000.0000", TdsThresholdBasis.CUMULATIVE_FULL, "TDS Payable — 194H"),
+        ("194Q", "Purchase of Goods > Rs 50 Lakh Aggregate", "0.1000", "0.1000", "20.0000", "0.0000", "5000000.0000", TdsThresholdBasis.EXCESS_ONLY, "TDS Payable — 194Q"),
+    ]
+    tds_sections_created = 0
+    sections_by_code: dict[str, TdsSection] = {
+        s.section_code: s for s in existing_sections.values()
+    }
+    for (
+        s_code,
+        desc,
+        r_ind,
+        r_co,
+        r_nopan,
+        s_thresh,
+        a_thresh,
+        basis,
+        ldg_name,
+    ) in tds_specs:
+        if (s_code, eff_date) in existing_sections:
+            continue
+        sec = TdsSection(
+            company_id=company.id,
+            section_code=s_code,
+            description=desc,
+            rate_individual_huf=quantize_money(r_ind),
+            rate_company_other=quantize_money(r_co),
+            rate_no_pan=quantize_money(r_nopan),
+            single_txn_threshold=quantize_money(s_thresh),
+            annual_agg_threshold=quantize_money(a_thresh),
+            threshold_basis=basis.value,
+            tds_payable_ledger_id=by_name[ldg_name].id,
+            effective_from=eff_date,
+            effective_to=None,
+            is_active=True,
+        )
+        db.add(sec)
+        await db.flush()
+        sections_by_code[s_code] = sec
+        tds_sections_created += 1
+
+    # Assign helpful default TDS sections on vendor ledgers if unset
+    if "2002" in by_code and by_code["2002"].default_tds_section_id is None and "194C" in sections_by_code:
+        by_code["2002"].default_tds_section_id = sections_by_code["194C"].id
+    if "2001" in by_code and by_code["2001"].default_tds_section_id is None and "194Q" in sections_by_code:
+        by_code["2001"].default_tds_section_id = sections_by_code["194Q"].id
+
+    await db.commit()
+    return {
+        "m5_ledgers_created": m5_ledgers_created,
+        "tds_sections_created": tds_sections_created,
+    }
+
+
 async def _main() -> None:
     async with AsyncSessionLocal() as session:
-        summary = await seed_dummy_company(session, include_milestone3=True)
+        summary = await seed_dummy_company(session, include_milestone3=True, include_milestone5=True)
     print(
         f"Seeded {SEED_COMPANY_NAME} ({SEED_FY_LABEL}): "
         f"groups_created={summary['groups_created']}, "
@@ -1026,7 +1234,9 @@ async def _main() -> None:
         f"units={summary['units_created']}, "
         f"godowns={summary['godowns_created']}, "
         f"items={summary['items_created']}, "
-        f"invoices={summary['invoices_created']}"
+        f"invoices={summary['invoices_created']}, "
+        f"m5_ledgers={summary.get('m5_ledgers_created', 0)}, "
+        f"tds_sections={summary.get('tds_sections_created', 0)}"
     )
 
 

@@ -1,17 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import { AlertCircle, Plus, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { DECIMAL_INPUT_REGEX, fromScaledInt, toScaledInt } from '../../lib/decimal'
+import { toScaledInt } from '../../lib/decimal'
 import { formatCurrency } from '../../lib/format'
-import type { AccountNature, DrCr, LedgerDTO } from '../../lib/api'
-import {
-  useAccountGroups,
-  useCreateLedger,
-  useLedgers,
-} from '../../hooks/useAccounting'
+import type { AccountNature, LedgerDTO } from '../../lib/api'
+import { useAccountGroups, useLedgers } from '../../hooks/useAccounting'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader } from '../../components/ui/Card'
@@ -20,28 +13,7 @@ import {
   type DataTableColumnDef,
   type LedgerColumnMeta,
 } from '../../components/ui/DataTable'
-import { Drawer } from '../../components/ui/Drawer'
-import { Input } from '../../components/ui/Input'
-
-const newLedgerSchema = z.object({
-  group_id: z.string().min(1, 'Select an account group'),
-  code: z.string().trim().min(1, 'Ledger code is required').max(32),
-  name: z.string().trim().min(1, 'Ledger name is required').max(160),
-  opening_balance: z
-    .string()
-    .trim()
-    .refine(
-      (v) => v === '' || DECIMAL_INPUT_REGEX.test(v),
-      'Enter valid non-negative amount (max 4 decimals)',
-    ),
-  opening_dr_cr: z.enum(['DR', 'CR']),
-  party_gstin: z.string().trim().max(32).optional(),
-  party_state_code: z.string().trim().max(8).optional(),
-  credit_days: z.string().trim().optional(),
-})
-
-type NewLedgerFormInput = z.input<typeof newLedgerSchema>
-type NewLedgerFormOutput = z.output<typeof newLedgerSchema>
+import { CreateLedgerDrawer } from './CreateLedgerDrawer'
 
 const NATURE_TABS: Array<{ id: 'ALL' | AccountNature; label: string }> = [
   { id: 'ALL', label: 'All' },
@@ -65,7 +37,6 @@ export function ChartOfAccountsView({
   const [groupFilter, setGroupFilter] = useState<string>('')
   const [searchText, setSearchText] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [serverError, setServerError] = useState<string | null>(null)
 
   const groupsQuery = useAccountGroups()
   const ledgersQuery = useLedgers({
@@ -73,54 +44,12 @@ export function ChartOfAccountsView({
     group_id: groupFilter ? Number(groupFilter) : undefined,
     search: searchText.trim() || undefined,
   })
-  const createLedger = useCreateLedger()
 
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
   const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<NewLedgerFormInput, unknown, NewLedgerFormOutput>({
-    resolver: zodResolver(newLedgerSchema),
-    defaultValues: {
-      group_id: '',
-      code: '',
-      name: '',
-      opening_balance: '0.00',
-      opening_dr_cr: 'DR',
-      party_gstin: '',
-      party_state_code: '',
-      credit_days: '0',
-    },
-  })
-
   const openNewLedgerDrawer = () => {
-    setServerError(null)
     setDrawerOpen(true)
-  }
-
-  const onSubmitNewLedger = async (data: NewLedgerFormOutput) => {
-    setServerError(null)
-    try {
-      const created = await createLedger.mutateAsync({
-        group_id: Number(data.group_id),
-        code: data.code,
-        name: data.name,
-        opening_balance: fromScaledInt(toScaledInt(data.opening_balance), 4),
-        opening_dr_cr: data.opening_dr_cr as DrCr,
-        party_gstin: data.party_gstin || null,
-        party_state_code: data.party_state_code || null,
-        credit_days: Math.max(0, Number.parseInt(data.credit_days || '0', 10) || 0),
-      })
-      onNotify(`Created ledger ${created.code} · ${created.name}`)
-      reset()
-      setDrawerOpen(false)
-    } catch (err) {
-      setServerError(err instanceof Error ? err.message : 'Failed to create ledger.')
-    }
   }
 
   const columns = useMemo<DataTableColumnDef<LedgerDTO>[]>(
@@ -306,151 +235,13 @@ export function ChartOfAccountsView({
         />
       </Card>
 
-      {/* + New Ledger Drawer */}
-      <Drawer
+      <CreateLedgerDrawer
         open={drawerOpen}
-        onClose={() => {
-          setServerError(null)
-          setDrawerOpen(false)
-        }}
-        title="Create Ledger Account"
-        subtitle="Assign to one of the 28 standard Tally Account Groups"
-        widthClassName="w-full sm:max-w-[540px]"
-        footer={
-          <div className="flex items-center justify-between gap-2">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setServerError(null)
-                setDrawerOpen(false)
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="new-ledger-form"
-              variant="primary"
-              loading={createLedger.isPending}
-            >
-              Create Ledger
-            </Button>
-          </div>
-        }
-      >
-        <form
-          id="new-ledger-form"
-          onSubmit={handleSubmit(onSubmitNewLedger)}
-          className="space-y-4"
-          noValidate
-        >
-          {serverError ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md border border-[var(--status-danger-border)] bg-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-danger"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
-              <span>{serverError}</span>
-            </div>
-          ) : null}
-
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="new-ledger-group"
-              className="text-[13px] font-medium text-primary-text"
-            >
-              Under Account Group
-            </label>
-            <select
-              id="new-ledger-group"
-              {...register('group_id')}
-              className={cn(
-                'h-[var(--control-h)] w-full rounded-sm border bg-surface px-3 text-[14px] text-primary-text',
-                errors.group_id ? 'border-danger' : 'border-border-input',
-              )}
-            >
-              <option value="">Select Account Group...</option>
-              {groups.map((grp) => (
-                <option key={grp.id} value={grp.id}>
-                  {grp.name} ({grp.nature})
-                </option>
-              ))}
-            </select>
-            {errors.group_id ? (
-              <p className="text-[12px] font-medium text-danger">{errors.group_id.message}</p>
-            ) : null}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-            <Input
-              label="Account Code"
-              placeholder="e.g. 5210"
-              className="tabular-mono"
-              error={errors.code?.message}
-              {...register('code')}
-            />
-            <Input
-              wrapperClassName="sm:col-span-2"
-              label="Ledger Name"
-              placeholder="e.g. Travelling & Conveyance"
-              error={errors.name?.message}
-              {...register('name')}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-            <Input
-              wrapperClassName="sm:col-span-2"
-              label="Opening Balance (₹)"
-              placeholder="0.00"
-              inputMode="decimal"
-              numeric
-              error={errors.opening_balance?.message}
-              {...register('opening_balance')}
-            />
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="new-ledger-drcr"
-                className="text-[13px] font-medium text-primary-text"
-              >
-                Dr / Cr
-              </label>
-              <select
-                id="new-ledger-drcr"
-                {...register('opening_dr_cr')}
-                className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[14px] text-primary-text"
-              >
-                <option value="DR">Dr (Debit)</option>
-                <option value="CR">Cr (Credit)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-            <Input
-              wrapperClassName="sm:col-span-2"
-              label="Party GSTIN (Optional)"
-              placeholder="15-char GSTIN"
-              className="tabular-mono"
-              {...register('party_gstin')}
-            />
-            <Input
-              label="State Code"
-              placeholder="09"
-              className="tabular-mono"
-              {...register('party_state_code')}
-            />
-          </div>
-
-          <Input
-            label="Default Credit Days"
-            type="number"
-            min={0}
-            className="tabular-mono"
-            {...register('credit_days')}
-          />
-        </form>
-      </Drawer>
+        onClose={() => setDrawerOpen(false)}
+        preset="ALL"
+        onCreated={() => {}}
+        onNotify={onNotify}
+      />
     </div>
   )
 }

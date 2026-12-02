@@ -26,6 +26,7 @@ from app.models.invoicing import Invoice, InvoiceLine, InvoiceStatus, InvoiceTyp
 from app.models.ledger import (
     AccountGroup,
     AccountNature,
+    DeducteeType,
     DrCr,
     Ledger,
     Voucher,
@@ -34,12 +35,22 @@ from app.models.ledger import (
     VoucherStatus,
     VoucherType,
 )
+from app.models.tax_compliance import (
+    Gstr2bDocCategory,
+    Gstr2bReconStatus,
+    Gstr2bRecord,
+    ImsAction,
+    TdsDeduction,
+    TdsSection,
+    TdsThresholdBasis,
+)
 
 __all__ = [
     "Company",
     "FiscalYear",
     "AccountGroup",
     "AccountNature",
+    "DeducteeType",
     "DrCr",
     "Ledger",
     "Voucher",
@@ -73,4 +84,11 @@ __all__ = [
     "StatementLineStatus",
     "StatementSourceType",
     "MatchMethod",
+    "Gstr2bRecord",
+    "Gstr2bDocCategory",
+    "ImsAction",
+    "Gstr2bReconStatus",
+    "TdsSection",
+    "TdsThresholdBasis",
+    "TdsDeduction",
 ]

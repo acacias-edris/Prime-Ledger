@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -11,7 +11,7 @@ import {
   toScaledInt,
 } from '../../lib/decimal'
 import { formatCurrency } from '../../lib/format'
-import type { VoucherDTO } from '../../lib/api'
+import type { LedgerDTO, VoucherDTO } from '../../lib/api'
 import {
   VOUCHER_TYPE_META,
   VOUCHER_TYPE_ORDER,
@@ -23,6 +23,7 @@ import { Button } from '../../components/ui/Button'
 import { Drawer } from '../../components/ui/Drawer'
 import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
+import { CreateLedgerDrawer } from '../accounting/CreateLedgerDrawer'
 
 export const QUICK_VOUCHER_FORM_ID = 'ledgerprime-quick-voucher-form'
 
@@ -81,6 +82,7 @@ export interface QuickVoucherDrawerProps {
   onChangeVoucherType: (type: VoucherType) => void
   onClose: () => void
   onVoucherPosted: (voucher: VoucherDTO) => void
+  onNotify?: (message: string) => void
 }
 
 export function QuickVoucherDrawer({
@@ -89,16 +91,26 @@ export function QuickVoucherDrawer({
   onChangeVoucherType,
   onClose,
   onVoucherPosted,
+  onNotify,
 }: QuickVoucherDrawerProps) {
   const meta = VOUCHER_TYPE_META[voucherType]
   const ledgersQuery = useLedgers()
   const createVoucher = useCreateVoucher()
   const [serverError, setServerError] = useState<string | null>(null)
+  const [createLedgerOpen, setCreateLedgerOpen] = useState(false)
+  const [recentlyCreatedLedgers, setRecentlyCreatedLedgers] = useState<LedgerDTO[]>([])
 
-  const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
+  const ledgers = useMemo(() => {
+    const base = ledgersQuery.data ?? []
+    if (recentlyCreatedLedgers.length === 0) return base
+    const existingIds = new Set(base.map((l) => l.id))
+    const extra = recentlyCreatedLedgers.filter((l) => !existingIds.has(l.id))
+    return extra.length > 0 ? [...base, ...extra] : base
+  }, [ledgersQuery.data, recentlyCreatedLedgers])
 
   const handleClose = useCallback(() => {
     setServerError(null)
+    setCreateLedgerOpen(false)
     onClose()
   }, [onClose])
 
@@ -136,8 +148,17 @@ export function QuickVoucherDrawer({
   const rawWatchedLines = useWatch({ control, name: 'lines' })
   const watchedLines = useMemo(() => rawWatchedLines ?? [], [rawWatchedLines])
 
+  const prevOpenRef = useRef(false)
+  const prevVoucherTypeRef = useRef<VoucherType>(voucherType)
+
   useEffect(() => {
+    const justOpened = open && !prevOpenRef.current
+    const switchedTypeWhileOpen = open && prevVoucherTypeRef.current !== voucherType
+    prevOpenRef.current = open
+    prevVoucherTypeRef.current = voucherType
+
     if (!open) return
+
     const typeMeta = VOUCHER_TYPE_META[voucherType]
     const hasCode = (code: string) => ledgers.some((l) => l.code === code)
     const drCode = hasCode(typeMeta.defaultDebitCode)
@@ -150,7 +171,7 @@ export function QuickVoucherDrawer({
     const hasAnyAmounts = watchedLines.some(
       (l) => toScaledInt(l?.debit) > 0n || toScaledInt(l?.credit) > 0n,
     )
-    if (!hasAnyAmounts) {
+    if ((justOpened || switchedTypeWhileOpen) && !hasAnyAmounts) {
       reset({
         voucherDate: '2026-11-27',
         voucherNo: '',
@@ -161,10 +182,45 @@ export function QuickVoucherDrawer({
           { accountCode: crCode, debit: '', credit: '' },
         ],
       })
+      return
+    }
+
+    if (
+      ledgers.length > 0 &&
+      watchedLines.length >= 2 &&
+      !watchedLines[0]?.accountCode &&
+      !watchedLines[1]?.accountCode &&
+      !hasAnyAmounts
+    ) {
+      setValue('lines.0.accountCode', drCode)
+      setValue('lines.1.accountCode', crCode)
     }
     // Intentionally triggers on drawer open, voucherType switch, or initial ledgers load
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, voucherType, ledgers.length])
+
+  // Bind Alt+C inside QuickVoucherDrawer to open inline + New Ledger drawer
+  useEffect(() => {
+    if (!open || createLedgerOpen) return
+    const handleAltC = (event: KeyboardEvent) => {
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.key.toLowerCase() === 'c' || event.code === 'KeyC')
+      ) {
+        const topGlobalOverlay = document.querySelector(
+          '[aria-label="Go-To Command Palette"], [aria-labelledby="shortcut-sheet-title"]',
+        )
+        if (topGlobalOverlay) return
+        event.preventDefault()
+        event.stopPropagation()
+        setCreateLedgerOpen(true)
+      }
+    }
+    document.addEventListener('keydown', handleAltC)
+    return () => document.removeEventListener('keydown', handleAltC)
+  }, [open, createLedgerOpen])
 
   const { totalDebit, totalCredit, difference, isBalanced } = useMemo(() => {
     const dr = watchedLines.reduce((sum, ln) => sum + toScaledInt(ln?.debit), 0n)
@@ -219,9 +275,10 @@ export function QuickVoucherDrawer({
         : undefined
 
   return (
-    <Drawer
-      open={open}
-      onClose={handleClose}
+    <>
+      <Drawer
+        open={open}
+        onClose={handleClose}
       title={`${meta.label} Voucher Entry`}
       subtitle="Live FastAPI double-entry posting · Switch type with F4–F9 or Alt+4–9"
       headerExtra={
@@ -353,16 +410,29 @@ export function QuickVoucherDrawer({
         </div>
 
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="type-h3">Ledger Entries (Dr / Cr)</h3>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => append({ accountCode: '', debit: '', credit: '' })}
-              leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
-            >
-              Add Line
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                onClick={() => setCreateLedgerOpen(true)}
+                leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
+                shortcut="Alt+C"
+                className="px-2.5 text-[13px] text-accent hover:bg-muted"
+              >
+                New Ledger
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => append({ accountCode: '', debit: '', credit: '' })}
+                leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
+              >
+                Add Line
+              </Button>
+            </div>
           </div>
 
           <div className="rounded-md border border-border-subtle bg-canvas p-3 space-y-3">
@@ -488,5 +558,23 @@ export function QuickVoucherDrawer({
         />
       </form>
     </Drawer>
+
+      <CreateLedgerDrawer
+        open={createLedgerOpen}
+        onClose={() => setCreateLedgerOpen(false)}
+        preset="ALL"
+        zIndexClassName="z-[var(--z-modal)]"
+        onCreated={(ledger) => {
+          setRecentlyCreatedLedgers((prev) =>
+            prev.some((l) => l.id === ledger.id) ? prev : [...prev, ledger],
+          )
+          const emptyIdx = watchedLines.findIndex((ln) => !ln?.accountCode)
+          if (emptyIdx >= 0) {
+            setValue(`lines.${emptyIdx}.accountCode`, ledger.code, { shouldValidate: true })
+          }
+        }}
+        onNotify={onNotify}
+      />
+    </>
   )
 }

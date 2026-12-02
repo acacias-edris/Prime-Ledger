@@ -41,6 +41,7 @@ from app.models.ledger import (
     VoucherStatus,
     VoucherType,
 )
+from app.models.tax_compliance import TdsDeduction, TdsSection
 from app.modules.inventory import service as inventory_service
 from app.modules.invoicing.schemas import (
     InvoiceCancelRequest,
@@ -48,6 +49,7 @@ from app.modules.invoicing.schemas import (
     InvoiceDetailRead,
     InvoiceLineRead,
     InvoiceListItem,
+    InvoiceUpdate,
     PartySnapshotRead,
     SellerSnapshotRead,
 )
@@ -75,6 +77,11 @@ from app.modules.tax_india.gst_calculator import (
     calculate_gst_invoice,
 )
 from app.modules.tax_india.schemas import HsnSummaryRowRead
+from app.modules.tax_india.tds_service import (
+    cancel_tds_deduction_for_invoice,
+    compute_tds_in_tx,
+)
+from app.modules.tax_india.validators import get_indian_fy_quarter
 
 SYSTEM_LEDGER_NAMES: tuple[str, ...] = (
     "Sales Account",
@@ -275,6 +282,7 @@ async def _load_invoice_detail(
         select(Invoice)
         .options(
             selectinload(Invoice.voucher),
+            selectinload(Invoice.tds_section),
             selectinload(Invoice.lines).selectinload(InvoiceLine.item),
             selectinload(Invoice.lines).selectinload(InvoiceLine.godown),
             selectinload(Invoice.lines).selectinload(InvoiceLine.tax_slab),
@@ -406,6 +414,18 @@ def _serialize_invoice_detail(
         place_of_supply=invoice.place_of_supply,
         is_inter_state=invoice.is_inter_state,
         is_rcm=invoice.is_rcm,
+        is_itc_eligible=bool(invoice.is_itc_eligible),
+        irn=invoice.irn,
+        ack_no=invoice.ack_no,
+        ack_date=invoice.ack_date,
+        signed_qr_code=invoice.signed_qr_code,
+        tds_section_id=invoice.tds_section_id,
+        tds_section_code=invoice.tds_section.section_code if invoice.tds_section else None,
+        tds_amount=quantize_money(invoice.tds_amount),
+        net_payable_amount=max(
+            ZERO,
+            quantize_money(quantize_money(invoice.grand_total) - quantize_money(invoice.tds_amount)),
+        ),
         original_invoice_id=invoice.original_invoice_id,
         supplier_invoice_no=invoice.supplier_invoice_no,
         supplier_invoice_date=invoice.supplier_invoice_date,
@@ -662,6 +682,8 @@ async def _post_invoice_internal(
 
     inv_type = InvoiceType(invoice.invoice_type)
     total_cogs = ZERO
+    pending_tds_calc = None
+    tds_section_obj: TdsSection | None = None
 
     if inv_type == InvoiceType.SALES:
         _add_leg(
@@ -760,7 +782,7 @@ async def _post_invoice_internal(
                 + quantize_money(ln.igst_amount)
                 + quantize_money(ln.cess_amount)
             )
-            if ln.is_itc_eligible:
+            if bool(invoice.is_itc_eligible) and bool(ln.is_itc_eligible):
                 elig_cgst = quantize_money(elig_cgst + quantize_money(ln.cgst_amount))
                 elig_sgst = quantize_money(elig_sgst + quantize_money(ln.sgst_amount))
                 elig_igst = quantize_money(elig_igst + quantize_money(ln.igst_amount))
@@ -819,7 +841,11 @@ async def _post_invoice_internal(
                     "DR",
                     cost_basis,
                     f"Purchase ({ln.description[:40]})"
-                    + (" [Sec 17(5) Blocked ITC]" if not ln.is_itc_eligible else ""),
+                    + (
+                        " [Sec 17(5) Blocked ITC]"
+                        if not (bool(invoice.is_itc_eligible) and bool(ln.is_itc_eligible))
+                        else ""
+                    ),
                 )
 
         _add_leg(sys_ledgers["Input CGST"].id, "DR", elig_cgst, "Input CGST")
@@ -837,12 +863,61 @@ async def _post_invoice_internal(
         elif ro < ZERO:
             _add_leg(sys_ledgers["Round Off"].id, "CR", abs(ro), "Invoice round-off (-)")
 
+        gross_vendor_payable = quantize_money(invoice.grand_total)
+        tds_amt = ZERO
+        if invoice.tds_section_id is not None:
+            tds_section_obj = (
+                await db.execute(
+                    select(TdsSection).where(
+                        TdsSection.id == invoice.tds_section_id,
+                        TdsSection.company_id == company.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if tds_section_obj is None:
+                raise ResourceNotFoundError(
+                    f"TDS Section id={invoice.tds_section_id} not found."
+                )
+            vendor_ledger = await db.get(Ledger, invoice.party_ledger_id)
+            if vendor_ledger is None:
+                raise ResourceNotFoundError(
+                    f"Vendor ledger id={invoice.party_ledger_id} not found."
+                )
+            pending_tds_calc = await compute_tds_in_tx(
+                db,
+                company_id=company.id,
+                fiscal_year_id=fy.id,
+                vendor_ledger=vendor_ledger,
+                section=tds_section_obj,
+                gross_amount=quantize_money(invoice.taxable_total),
+                deduction_date=invoice.invoice_date,
+                exclude_invoice_id=invoice.id,
+            )
+            tds_amt = quantize_money(pending_tds_calc.tds_amount)
+            if tds_amt > gross_vendor_payable:
+                raise InvalidVoucherError(
+                    f"Computed TDS ({tds_amt}) exceeds invoice payable ({gross_vendor_payable})."
+                )
+            invoice.tds_amount = tds_amt
+
+        net_vendor_payable = quantize_money(gross_vendor_payable - tds_amt)
         _add_leg(
             invoice.party_ledger_id,
             "CR",
-            quantize_money(invoice.grand_total),
-            f"Payable against {invoice.invoice_number}",
+            net_vendor_payable,
+            (
+                f"Payable against {invoice.invoice_number} (Net of TDS)"
+                if tds_amt > ZERO
+                else f"Payable against {invoice.invoice_number}"
+            ),
         )
+        if tds_amt > ZERO and tds_section_obj is not None:
+            _add_leg(
+                tds_section_obj.tds_payable_ledger_id,
+                "CR",
+                tds_amt,
+                f"TDS u/s {tds_section_obj.section_code} @ {pending_tds_calc.rate}%",
+            )
         if invoice.is_rcm:
             # Head-wise RCM Cash liabilities (GSTR-3B 3.1(d) + electronic cash ledger).
             for head, amt, label in (
@@ -1182,6 +1257,30 @@ async def _post_invoice_internal(
     invoice.status = InvoiceStatus.POSTED.value
     await db.flush()
 
+    if (
+        pending_tds_calc is not None
+        and tds_section_obj is not None
+        and pending_tds_calc.tds_amount > ZERO
+    ):
+        db.add(
+            TdsDeduction(
+                company_id=company.id,
+                fiscal_year_id=fy.id,
+                voucher_id=voucher.id,
+                invoice_id=invoice.id,
+                vendor_ledger_id=invoice.party_ledger_id,
+                tds_section_id=tds_section_obj.id,
+                deduction_date=invoice.invoice_date,
+                gross_amount=pending_tds_calc.tds_base,
+                tds_rate_applied=pending_tds_calc.rate,
+                tds_amount=pending_tds_calc.tds_amount,
+                pan_available=pending_tds_calc.pan_valid,
+                quarter=get_indian_fy_quarter(invoice.invoice_date),
+                is_cancelled=False,
+            )
+        )
+        await db.flush()
+
 
 async def create_invoice(
     db: AsyncSession,
@@ -1507,7 +1606,7 @@ async def create_invoice(
                     "uqc_code": uqc,
                     "tax_slab_id": slab.id if slab else None,
                     "is_itc_eligible": (
-                        bool(ln_in.is_itc_eligible)
+                        bool(payload.is_itc_eligible and ln_in.is_itc_eligible)
                         if payload.invoice_type
                         in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
                         else True
@@ -1516,6 +1615,24 @@ async def create_invoice(
                     "expiry_date": ln_in.expiry_date,
                 }
             )
+
+        if payload.tds_section_id is not None:
+            if payload.invoice_type != InvoiceType.PURCHASE:
+                raise InvalidVoucherError(
+                    "tds_section_id is only allowed on PURCHASE invoices."
+                )
+            tds_sec = (
+                await db.execute(
+                    select(TdsSection).where(
+                        TdsSection.id == payload.tds_section_id,
+                        TdsSection.company_id == company.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if tds_sec is None:
+                raise ResourceNotFoundError(
+                    f"TDS section id={payload.tds_section_id} not found."
+                )
 
         gst_res = calculate_gst_invoice(
             lines=calc_inputs,
@@ -1583,6 +1700,13 @@ async def create_invoice(
             place_of_supply=pos,
             is_inter_state=gst_res.is_inter_state,
             is_rcm=payload.is_rcm,
+            is_itc_eligible=(
+                bool(payload.is_itc_eligible)
+                if payload.invoice_type in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
+                else True
+            ),
+            tds_section_id=payload.tds_section_id,
+            tds_amount=ZERO,
             original_invoice_id=payload.original_invoice_id,
             supplier_invoice_no=(
                 payload.supplier_invoice_no.strip()
@@ -1691,6 +1815,10 @@ async def list_invoices(
             place_of_supply=inv.place_of_supply,
             is_inter_state=inv.is_inter_state,
             is_rcm=inv.is_rcm,
+            is_itc_eligible=bool(inv.is_itc_eligible),
+            irn=inv.irn,
+            tds_section_id=inv.tds_section_id,
+            tds_amount=quantize_money(inv.tds_amount),
             taxable_total=quantize_money(inv.taxable_total),
             tax_total=quantize_money(inv.tax_total),
             round_off=quantize_money(inv.round_off),
@@ -1709,6 +1837,72 @@ async def get_invoice_detail(
     company = await _get_company(db, company_id)
     invoice, comp, party = await _load_invoice_detail(db, company.id, invoice_id)
     return _serialize_invoice_detail(invoice, comp, party)
+
+
+async def update_invoice(
+    db: AsyncSession,
+    invoice_id: int,
+    payload: InvoiceUpdate,
+    *,
+    company_id: int | None = None,
+) -> InvoiceDetailRead:
+    await begin_write_transaction(db)
+    try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        invoice, _comp, _party = await _load_invoice_detail(db, company.id, invoice_id)
+        if invoice.irn is not None:
+            raise AccountingError(
+                "Invoice is locked by an E-Invoice IRN. Direct edits are prohibited; "
+                "issue a linked Credit/Debit Note instead.",
+                status_code=422,
+                error_code="IRN_LOCKED_INVOICE",
+            )
+        if invoice.status == InvoiceStatus.CANCELLED.value:
+            raise InvalidVoucherError(
+                f"Invoice {invoice.invoice_number} is CANCELLED and cannot be edited."
+            )
+
+        if payload.due_date is not None:
+            invoice.due_date = payload.due_date
+        if payload.narration is not None:
+            invoice.narration = payload.narration.strip()
+        if payload.supplier_invoice_no is not None:
+            invoice.supplier_invoice_no = payload.supplier_invoice_no.strip() or None
+        if payload.supplier_invoice_date is not None:
+            invoice.supplier_invoice_date = payload.supplier_invoice_date
+
+        if invoice.status == InvoiceStatus.DRAFT.value:
+            if payload.is_itc_eligible is not None:
+                invoice.is_itc_eligible = bool(payload.is_itc_eligible)
+            if payload.tds_section_id is not None:
+                if invoice.invoice_type != InvoiceType.PURCHASE.value:
+                    raise InvalidVoucherError(
+                        "tds_section_id is only allowed on PURCHASE invoices."
+                    )
+                invoice.tds_section_id = payload.tds_section_id
+        elif payload.is_itc_eligible is not None or payload.tds_section_id is not None:
+            raise InvalidVoucherError(
+                "Financial/tax flags on a POSTED invoice cannot be edited directly; cancel and re-post."
+            )
+
+        invoice_pk = invoice.id
+        company_pk = company.id
+        await db.commit()
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Ledger is busy with another posting; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    loaded, comp, prt = await _load_invoice_detail(db, company_pk, invoice_pk)
+    return _serialize_invoice_detail(loaded, comp, prt)
 
 
 async def post_draft_invoice(
@@ -1782,6 +1976,23 @@ async def cancel_invoice(
                 f"Invoice {invoice.invoice_number} is already CANCELLED."
             )
 
+        if invoice.irn is not None:
+            if not payload.force_irn_cancel:
+                raise AccountingError(
+                    "IRN-locked invoice cancellation requires force_irn_cancel=True within 24 hours of IRN generation.",
+                    status_code=422,
+                    error_code="IRN_CANCEL_CONFIRMATION_REQUIRED",
+                )
+            ack_dt = invoice.ack_date or invoice.updated_at or _utc_now()
+            if ack_dt.tzinfo is None:
+                ack_dt = ack_dt.replace(tzinfo=timezone.utc)
+            if (_utc_now() - ack_dt) > timedelta(hours=24):
+                raise AccountingError(
+                    "IRN cancellation window (24h) expired; issue a Credit Note instead.",
+                    status_code=422,
+                    error_code="IRN_CANCEL_WINDOW_EXPIRED",
+                )
+
         # D11: Block cancelling an invoice while POSTED Credit/Debit Notes reference it.
         dependents = (
             await db.execute(
@@ -1811,6 +2022,11 @@ async def cancel_invoice(
             invoice.cancellation_reason = reason_clean
             await db.commit()
         else:
+            if invoice.invoice_type == InvoiceType.PURCHASE.value:
+                await cancel_tds_deduction_for_invoice(
+                    db, company_id=company.id, invoice_id=invoice.id
+                )
+
             if invoice.invoice_type in (
                 InvoiceType.PURCHASE.value,
                 InvoiceType.CREDIT_NOTE.value,

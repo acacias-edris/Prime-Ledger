@@ -22,10 +22,11 @@ _HEADER_SCAN_LIMIT = 40
 
 # Precompiled Indian payment mode & reference extractors
 _UPI_DETECT_RE = re.compile(r"\bUPI\b|UPI/")
-_UPI_RRN_RE = re.compile(r"(?:UPI[/-](?:CR|DR|AR|P2A|P2M)?[/-]?)(\d{12})\b|\b(\d{12})\b")
+_UPI_ANCHORED_RRN_RE = re.compile(r"UPI[/-](?:CR|DR|AR|P2A|P2M)?[/-]?(\d{12})\b")
 
 _IMPS_DETECT_RE = re.compile(r"\bIMPS\b|MMT/IMPS")
-_IMPS_RRN_RE = re.compile(r"(?:IMPS[/-](?:P2A|P2P)?[/-]?)(\d{12})\b|\b(\d{12})\b")
+_IMPS_ANCHORED_RRN_RE = re.compile(r"IMPS[/-](?:P2A|P2P)?[/-]?(\d{12})\b")
+_ANY_12_DIGIT_RE = re.compile(r"\b(\d{12})\b")
 
 _RTGS_DETECT_RE = re.compile(r"\bRTGS\b")
 _NEFT_DETECT_RE = re.compile(r"\bNEFT\b")
@@ -41,7 +42,15 @@ _TIME_SUFFIX_RE = re.compile(
     r"(?:[T\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)$",
     re.IGNORECASE,
 )
-_CURRENCY_TOKEN_RE = re.compile(r"(?:rs\.?|inr|usd|gbp|[₹$£])", re.IGNORECASE)
+_CURRENCY_TOKEN_RE = re.compile(
+    r"\b(?:rs\.?|inr|usd|gbp)(?=\s|\d|\(|-|$)|[₹$£]", re.IGNORECASE
+)
+_DRCR_WRAPPER_RE = re.compile(
+    r"^(?:(?P<pre>CR|DR)(?:\.\s*|\s+)|\((?P<pre_p>CR|DR)\)\s*)|"
+    r"(?:\s*\((?P<post_p>CR|DR)\)|\s+(?P<post>CR|DR)\.?)$",
+    re.IGNORECASE,
+)
+_FORMULA_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "|", "\t", "\r", "\n")
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _STRICT_NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 
@@ -186,18 +195,19 @@ class StatementParser(Protocol):
 
 
 def sanitize_csv_cell(value: object, *, is_numeric: bool = False) -> str:
-    """Neutralizes spreadsheet formula-injection prefixes (=, +, -, @, tab, CR)."""
+    """Neutralizes spreadsheet formula-injection prefixes (=, +, -, @, |, tab, CR, LF) and control newlines."""
     if value is None:
         return ""
     s = str(value)
     if is_numeric and _STRICT_NUMERIC_RE.match(s.strip()):
         return s.strip()
-    if s.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{s}"
-    stripped = s.lstrip()
-    if stripped.startswith(("=", "+", "@")):
-        return f"'{s}"
-    return s
+    cleaned = s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    stripped = cleaned.lstrip(" \t")
+    if cleaned.startswith(_FORMULA_DANGEROUS_PREFIXES) or stripped.startswith(
+        _FORMULA_DANGEROUS_PREFIXES
+    ):
+        return f"'{cleaned}"
+    return cleaned
 
 
 def decode_csv_bytes(raw_bytes: bytes) -> str:
@@ -220,29 +230,37 @@ def parse_indian_decimal(
     raw: str | None, *, allow_drcr_sign: bool = False
 ) -> Decimal | None:
     """
-    Parses Indian/international formatted currency strings (e.g. '1,25,000.50',
-    '(500.00)', '2,45,000.00 Cr') directly into Decimal(18,4) without float().
+    Parses Indian/international formatted currency strings including:
+    '1,25,000.50', '(500.00)', '₹(500.00)', '2,45,000.00 Cr', '1,00,000.00 (Dr)', 'Dr. 50,000'.
     """
     if raw is None:
         return None
-    s = raw.strip()
+    s = _MULTI_SPACE_RE.sub(" ", raw.strip())
     if s.lower() in _NIL_TOKENS:
         return None
 
     sign = 1
+    s = s.replace("\u2212", "-")
+    s = _CURRENCY_TOKEN_RE.sub("", s).strip()
+
+    m_drcr = _DRCR_WRAPPER_RE.search(s)
+    if m_drcr:
+        marker = (
+            m_drcr.group("pre")
+            or m_drcr.group("pre_p")
+            or m_drcr.group("post")
+            or m_drcr.group("post_p")
+            or ""
+        ).upper()
+        s = _DRCR_WRAPPER_RE.sub("", s).strip()
+        if allow_drcr_sign and marker == "DR":
+            sign = -1
+
+    s = _CURRENCY_TOKEN_RE.sub("", s).strip()
     if s.startswith("(") and s.endswith(")"):
         sign = -1
         s = s[1:-1].strip()
 
-    s = s.replace("\u2212", "-")
-    upper_s = s.upper()
-    if upper_s.endswith("CR") or upper_s.endswith("DR"):
-        suffix = upper_s[-2:]
-        s = s[:-2].strip()
-        if allow_drcr_sign and suffix == "DR":
-            sign = -1
-
-    s = _CURRENCY_TOKEN_RE.sub("", s)
     s = s.replace(",", "").replace(" ", "")
     if not s or s.lower() in _NIL_TOKENS:
         return None
@@ -277,31 +295,41 @@ def _strip_leading_zeros(digits: str) -> str:
     return stripped
 
 
+def _first_nonzero_12_digit(text: str, anchored_re: re.Pattern[str]) -> str | None:
+    m = anchored_re.search(text)
+    if m and set(m.group(1)) != {"0"}:
+        return m.group(1)
+    for m2 in _ANY_12_DIGIT_RE.finditer(text):
+        if set(m2.group(1)) != {"0"}:
+            return m2.group(1)
+    return None
+
+
 def extract_payment_mode_and_ref(
     narration: str, raw_ref_no: str
 ) -> tuple[PaymentMode | None, str | None]:
     raw_ref_clean = _MULTI_SPACE_RE.sub("", raw_ref_no.strip()).upper()
-    combined = f"{raw_ref_no} {narration}".upper()
+    if raw_ref_clean and set(raw_ref_clean) == {"0"}:
+        raw_ref_clean = ""
+
+    narr_upper = narration.upper()
+    combined = f"{narr_upper} {raw_ref_clean}".strip()
 
     payment_mode: PaymentMode | None = None
     extracted_ref: str | None = None
 
     if _UPI_DETECT_RE.search(combined):
         payment_mode = PaymentMode.UPI
-        m = _UPI_RRN_RE.search(combined)
-        if m:
-            extracted_ref = m.group(1) or m.group(2)
-        elif raw_ref_clean.isdigit() and len(raw_ref_clean) > 12:
+        extracted_ref = _first_nonzero_12_digit(combined, _UPI_ANCHORED_RRN_RE)
+        if extracted_ref is None and raw_ref_clean.isdigit() and len(raw_ref_clean) > 12:
             stripped = _strip_leading_zeros(raw_ref_clean)
             if len(stripped) == 12:
                 extracted_ref = stripped
 
     elif _IMPS_DETECT_RE.search(combined):
         payment_mode = PaymentMode.IMPS
-        m = _IMPS_RRN_RE.search(combined)
-        if m:
-            extracted_ref = m.group(1) or m.group(2)
-        elif raw_ref_clean.isdigit() and len(raw_ref_clean) > 12:
+        extracted_ref = _first_nonzero_12_digit(combined, _IMPS_ANCHORED_RRN_RE)
+        if extracted_ref is None and raw_ref_clean.isdigit() and len(raw_ref_clean) > 12:
             stripped = _strip_leading_zeros(raw_ref_clean)
             if len(stripped) == 12:
                 extracted_ref = stripped
@@ -332,13 +360,12 @@ def extract_payment_mode_and_ref(
                     break
 
     if extracted_ref is None and raw_ref_clean:
-        if set(raw_ref_clean) != {"0"}:
-            if raw_ref_clean.isdigit():
-                stripped = _strip_leading_zeros(raw_ref_clean)
-                if 4 <= len(stripped) <= 64:
-                    extracted_ref = stripped
-            elif 4 <= len(raw_ref_clean) <= 64:
-                extracted_ref = raw_ref_clean
+        if raw_ref_clean.isdigit():
+            stripped = _strip_leading_zeros(raw_ref_clean)
+            if 4 <= len(stripped) <= 64:
+                extracted_ref = stripped
+        elif 4 <= len(raw_ref_clean) <= 64:
+            extracted_ref = raw_ref_clean
 
     if payment_mode is None and (raw_ref_clean or narration.strip()):
         payment_mode = PaymentMode.OTHER
@@ -407,6 +434,24 @@ class _RawParsedRow:
     closing_balance: Decimal | None
 
 
+def _is_reverse_chronological(rows: list[_RawParsedRow]) -> bool:
+    if len(rows) < 2:
+        return False
+    if rows[0].txn_date != rows[-1].txn_date:
+        return rows[0].txn_date > rows[-1].txn_date
+
+    asc_hits = 0
+    desc_hits = 0
+    for a, b in zip(rows, rows[1:]):
+        if a.closing_balance is None or b.closing_balance is None:
+            continue
+        if quantize_money(a.closing_balance - b.withdrawal + b.deposit) == b.closing_balance:
+            asc_hits += 1
+        if quantize_money(b.closing_balance - a.withdrawal + a.deposit) == a.closing_balance:
+            desc_hits += 1
+    return desc_hits > asc_hits
+
+
 class IndianBankCsvParser:
     """
     Zero-dependency streaming parser supporting HDFC, SBI, ICICI, Axis, and generic
@@ -449,8 +494,21 @@ class IndianBankCsvParser:
                 txn_date = parse_indian_date(raw_txn_date)
             except CsvParseError:
                 if raw_parsed:
-                    # Reached trailing summary/disclaimer block after transactions
-                    continue
+                    amt_cells = (
+                        (_cell(row, "withdrawal"), _cell(row, "deposit"))
+                        if two_col_mode
+                        else (_cell(row, "amount"),)
+                    )
+                    has_money = False
+                    for c in amt_cells:
+                        try:
+                            val = parse_indian_decimal(c, allow_drcr_sign=True)
+                            if val is not None and val != ZERO:
+                                has_money = True
+                        except CsvParseError:
+                            pass
+                    if not has_money:
+                        continue
                 raise
 
             raw_val_date = _cell(row, "value_date")
@@ -466,7 +524,7 @@ class IndianBankCsvParser:
                 narration = "Bank Statement Entry"
             narration = narration[:500]
 
-            raw_ref_no = _cell(row, "raw_ref_no")[:120]
+            raw_ref_no = _MULTI_SPACE_RE.sub(" ", _cell(row, "raw_ref_no")).strip()[:120]
             closing_balance = parse_indian_decimal(
                 _cell(row, "closing_balance"), allow_drcr_sign=True
             )
@@ -484,7 +542,7 @@ class IndianBankCsvParser:
                     )
             else:
                 amt_raw = _cell(row, "amount")
-                dr_cr_flag = _cell(row, "dr_cr").upper()
+                dr_cr_flag = _cell(row, "dr_cr").strip().upper().rstrip(".")
                 if dr_cr_flag:
                     amt_val = parse_indian_decimal(amt_raw, allow_drcr_sign=False)
                     if amt_val is not None and amt_val != ZERO:
@@ -529,8 +587,8 @@ class IndianBankCsvParser:
                 "No valid financial transactions were found after the statement header."
             )
 
-        # Normalize reverse-chronological exports (e.g., ICICI/Axis) to ascending chronological order
-        if len(raw_parsed) >= 2 and raw_parsed[0].txn_date > raw_parsed[-1].txn_date:
+        # Normalize reverse-chronological exports (multi-day or same-day ICICI/Axis) to ascending order
+        if _is_reverse_chronological(raw_parsed):
             raw_parsed.reverse()
 
         seen_counts: dict[tuple[str, str, str, str, str, str], int] = defaultdict(int)

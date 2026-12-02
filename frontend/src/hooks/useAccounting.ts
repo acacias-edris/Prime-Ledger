@@ -5,6 +5,7 @@ import {
   type ApiVoucherStatus,
   type ApiVoucherType,
   type LedgerCreatePayload,
+  type LedgerDTO,
   type VoucherCreatePayload,
 } from '../lib/api'
 
@@ -117,7 +118,10 @@ export function useCreateLedger() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (payload: LedgerCreatePayload) => accountingApi.createLedger(payload),
-    onSuccess: () => {
+    onSuccess: (created) => {
+      queryClient.setQueryData<LedgerDTO[]>(ACCOUNTING_KEYS.ledgers(), (prev) =>
+        prev ? (prev.some((l) => l.id === created.id) ? prev : [...prev, created]) : [created],
+      )
       queryClient.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
     },
   })

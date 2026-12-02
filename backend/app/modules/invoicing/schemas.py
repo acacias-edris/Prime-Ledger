@@ -53,6 +53,8 @@ class InvoiceCreate(BaseModel):
     party_ledger_id: int
     place_of_supply: str | None = Field(default=None, max_length=8)
     is_rcm: bool = False
+    is_itc_eligible: bool = True
+    tds_section_id: int | None = Field(default=None, ge=1)
     enable_round_off: bool = True
     original_invoice_id: int | None = None
     supplier_invoice_no: str | None = Field(default=None, max_length=64)
@@ -68,11 +70,25 @@ class InvoiceCreate(BaseModel):
             raise ValueError(
                 "Reverse Charge Mechanism (is_rcm) cannot apply to export or SEZ zero-rated supplies."
             )
+        if self.tds_section_id is not None and self.invoice_type != InvoiceType.PURCHASE:
+            raise ValueError("tds_section_id is only applicable to PURCHASE invoices.")
         return self
+
+
+class InvoiceUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    due_date: date | None = None
+    narration: str | None = Field(default=None, max_length=500)
+    supplier_invoice_no: str | None = Field(default=None, max_length=64)
+    supplier_invoice_date: date | None = None
+    is_itc_eligible: bool | None = None
+    tds_section_id: int | None = Field(default=None, ge=1)
 
 
 class InvoiceCancelRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=255)
+    force_irn_cancel: bool = False
 
 
 class InvoiceListItem(BaseModel):
@@ -95,6 +111,10 @@ class InvoiceListItem(BaseModel):
     place_of_supply: str
     is_inter_state: bool
     is_rcm: bool
+    is_itc_eligible: bool = True
+    irn: str | None = None
+    tds_section_id: int | None = None
+    tds_amount: MoneyStr = ZERO
     taxable_total: MoneyStr
     tax_total: MoneyStr
     round_off: MoneyStr
@@ -180,6 +200,15 @@ class InvoiceDetailRead(BaseModel):
     place_of_supply: str
     is_inter_state: bool
     is_rcm: bool
+    is_itc_eligible: bool = True
+    irn: str | None = None
+    ack_no: str | None = None
+    ack_date: datetime | None = None
+    signed_qr_code: str | None = None
+    tds_section_id: int | None = None
+    tds_section_code: str | None = None
+    tds_amount: MoneyStr = ZERO
+    net_payable_amount: MoneyStr = ZERO
     original_invoice_id: int | None
     supplier_invoice_no: str | None
     supplier_invoice_date: date | None

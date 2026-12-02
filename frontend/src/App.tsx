@@ -32,6 +32,8 @@ import { TaxInvoicePrintView } from './features/vouchers/TaxInvoicePrintView'
 import { InventoryPage } from './features/inventory/InventoryPage'
 import { BankingReconWorkbench } from './features/banking/BankingReconWorkbench'
 import { QUICK_ADD_RECON_FORM_ID } from './features/banking/ReconContextInspector'
+import { ComplianceHubPage, type IndiaTaxTab } from './features/tax/ComplianceHubPage'
+import type { DraftPurchasePayloadDTO } from './hooks/useIndiaTax'
 
 interface ParsedRoute {
   nav: string
@@ -40,6 +42,7 @@ interface ParsedRoute {
   printInvoiceId: number | null
   bankingViewMode: 'recon' | 'brs'
   bankingUploadOpen: boolean
+  taxTab: IndiaTaxTab
 }
 
 function parseLocationRoute(): ParsedRoute {
@@ -61,6 +64,7 @@ function parseLocationRoute(): ParsedRoute {
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
+      taxTab: 'gstr1',
     }
   }
 
@@ -73,6 +77,7 @@ function parseLocationRoute(): ParsedRoute {
       printInvoiceId: Number.parseInt(printMatch[1], 10),
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
+      taxTab: 'gstr1',
     }
   }
 
@@ -84,6 +89,7 @@ function parseLocationRoute(): ParsedRoute {
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
+      taxTab: 'gstr1',
     }
   }
   if (path === '/inventory') {
@@ -94,6 +100,7 @@ function parseLocationRoute(): ParsedRoute {
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
+      taxTab: 'gstr1',
     }
   }
   if (path === '/banking' || path === '/banking/brs') {
@@ -104,6 +111,20 @@ function parseLocationRoute(): ParsedRoute {
       printInvoiceId: null,
       bankingViewMode: path === '/banking/brs' ? 'brs' : 'recon',
       bankingUploadOpen: params.get('upload') === '1',
+      taxTab: 'gstr1',
+    }
+  }
+  if (path === '/tax' || path.startsWith('/tax/')) {
+    const seg = path.replace('/tax/', '') as IndiaTaxTab
+    const validTabs: IndiaTaxTab[] = ['gstr1', 'gstr2b', 'gstr3b', 'einvoice', 'tds']
+    return {
+      nav: 'tax',
+      invoiceType: 'SALES',
+      originalInvoiceId: null,
+      printInvoiceId: null,
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
+      taxTab: validTabs.includes(seg) ? seg : 'gstr1',
     }
   }
   const simpleMap: Record<string, string> = {
@@ -121,6 +142,7 @@ function parseLocationRoute(): ParsedRoute {
     printInvoiceId: null,
     bankingViewMode: 'recon',
     bankingUploadOpen: false,
+    taxTab: 'gstr1',
   }
 }
 
@@ -144,6 +166,9 @@ export default function App() {
   const [bankingUploadOpen, setBankingUploadOpen] = useState<boolean>(
     initialRoute.bankingUploadOpen,
   )
+  const [taxTab, setTaxTab] = useState<IndiaTaxTab>(initialRoute.taxTab)
+  const [draftPurchasePrefill, setDraftPurchasePrefill] =
+    useState<DraftPurchasePayloadDTO | null>(null)
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -178,6 +203,7 @@ export default function App() {
       setPrintInvoiceId(parsed.printInvoiceId)
       setBankingViewMode(parsed.bankingViewMode)
       setBankingUploadOpen(parsed.bankingUploadOpen)
+      setTaxTab(parsed.taxTab)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
@@ -195,12 +221,28 @@ export default function App() {
       setPaletteOpen(false)
       setShortcutSheetOpen(false)
       setMobileNavOpen(false)
+      setDraftPurchasePrefill(null)
       setInvoiceBuilderType(type)
       setOriginalInvoiceId(origId ?? null)
       setActiveNav(type === 'PURCHASE' ? 'new-purchase' : 'new-sale')
       const qs = new URLSearchParams({ type })
       if (origId) qs.set('originalId', String(origId))
       pushPath(`/invoices/new?${qs.toString()}`)
+    },
+    [pushPath],
+  )
+
+  const handleDraftPurchaseFrom2b = useCallback(
+    (prefill: DraftPurchasePayloadDTO) => {
+      setDrawerOpen(false)
+      setPaletteOpen(false)
+      setShortcutSheetOpen(false)
+      setMobileNavOpen(false)
+      setDraftPurchasePrefill(prefill)
+      setOriginalInvoiceId(null)
+      setInvoiceBuilderType('PURCHASE')
+      setActiveNav('new-purchase')
+      pushPath('/invoices/new?type=PURCHASE')
     },
     [pushPath],
   )
@@ -247,6 +289,15 @@ export default function App() {
         pushPath('/banking')
         return
       }
+      if (navId === 'tax' || navId.startsWith('tax-')) {
+        const sub = navId.replace('tax-', '') as IndiaTaxTab
+        const validTabs: IndiaTaxTab[] = ['gstr1', 'gstr2b', 'gstr3b', 'einvoice', 'tds']
+        const nextTab = navId === 'tax' ? taxTab : validTabs.includes(sub) ? sub : 'gstr1'
+        setActiveNav('tax')
+        setTaxTab(nextTab)
+        pushPath(nextTab === 'gstr1' ? '/tax' : `/tax/${nextTab}`)
+        return
+      }
       setActiveNav(navId)
       const pathMap: Record<string, string> = {
         dashboard: '/',
@@ -264,7 +315,7 @@ export default function App() {
         pushPath(pathMap[navId])
       }
     },
-    [navigateToNewInvoice, pushPath],
+    [navigateToNewInvoice, pushPath, taxTab],
   )
 
   const handleOpenVoucher = useCallback(
@@ -405,8 +456,10 @@ export default function App() {
           <InvoiceBuilderPage
             initialType={invoiceBuilderType}
             initialOriginalId={originalInvoiceId}
+            prefillDraftPurchase={draftPurchasePrefill}
             onBack={() => handleSelectNav('invoices')}
             onSaved={handleInvoiceSaved}
+            onNotify={setToastMessage}
           />
         )
       case 'invoice-print':
@@ -466,6 +519,19 @@ export default function App() {
         return <ProfitLossView onOpenLedgerStatement={handleOpenLedgerStatement} />
       case 'balance-sheet':
         return <BalanceSheetView onOpenLedgerStatement={handleOpenLedgerStatement} />
+      case 'tax':
+        return (
+          <ComplianceHubPage
+            activeTab={taxTab}
+            onChangeTab={(nextTab) => {
+              setTaxTab(nextTab)
+              pushPath(nextTab === 'gstr1' ? '/tax' : `/tax/${nextTab}`)
+            }}
+            onDraftPurchaseFrom2b={handleDraftPurchaseFrom2b}
+            onNavigateTrialBalance={() => handleSelectNav('trial-balance')}
+            onNotify={setToastMessage}
+          />
+        )
       default:
         return (
           <Card className="my-4">
@@ -517,6 +583,7 @@ export default function App() {
         onChangeVoucherType={setDrawerVoucherType}
         onClose={() => setDrawerOpen(false)}
         onVoucherPosted={handleVoucherPosted}
+        onNotify={setToastMessage}
       />
 
       <CommandPalette

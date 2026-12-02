@@ -71,12 +71,17 @@ class LedgerCreate(BaseModel):
     opening_dr_cr: DrCr = DrCr.DR
     party_gstin: str | None = Field(default=None, max_length=32)
     party_state_code: str | None = Field(default=None, max_length=8)
+    party_pan: str | None = Field(default=None, max_length=10)
+    deductee_type: str = Field(default="COMPANY_OTHER", max_length=20)
+    default_tds_section_id: int | None = None
     credit_days: int = Field(default=0, ge=0, le=3650)
 
     @model_validator(mode="after")
     def _validate_non_negative_opening(self) -> "LedgerCreate":
         if self.opening_balance < ZERO:
             raise ValueError("opening_balance cannot be negative.")
+        if self.deductee_type not in ("INDIVIDUAL_HUF", "COMPANY_OTHER"):
+            raise ValueError("deductee_type must be INDIVIDUAL_HUF or COMPANY_OTHER.")
         return self
 
 
@@ -96,6 +101,9 @@ class LedgerRead(BaseModel):
     closing_dr_cr: DrCr
     party_gstin: str | None
     party_state_code: str | None
+    party_pan: str | None = None
+    deductee_type: str = "COMPANY_OTHER"
+    default_tds_section_id: int | None = None
     credit_days: int
     is_system_ledger: bool
     is_active: bool

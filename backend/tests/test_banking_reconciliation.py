@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -771,3 +771,285 @@ async def test_formal_brs_equation_and_csv_export(
             stripped = cell.strip('"')
             if stripped:
                 assert not stripped.startswith(("=", "+", "@"))
+
+
+@pytest.mark.asyncio
+async def test_double_allocation_live_guard_and_auto_reconcile_idempotency(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Regression suite for Finding 1:
+      1. A statement line fully matched against Voucher A must not accept a second
+         allocation against Voucher B.
+      2. Even if cached allocated_amount/status is artificially stale in SQL, the live
+         SQL SUM(matched_amount) guard blocks double-allocation in allocate, auto-reconcile,
+         and quick-add.
+      3. Running auto-reconcile a second time excludes already-reconciled lines.
+    """
+    ledgers = await _get_ledgers_by_code(client)
+    grp_resp = await client.get("/api/v1/account-groups")
+    bank_grp = next(g for g in grp_resp.json() if g["name"] == "Bank Accounts")
+    od_ledger = (
+        await client.post(
+            "/api/v1/ledgers",
+            json={
+                "group_id": bank_grp["id"],
+                "code": "1016",
+                "name": "Axis Live-Guard Bank",
+                "opening_balance": "0.0000",
+                "opening_dr_cr": "DR",
+            },
+        )
+    ).json()
+    bank_acct = (
+        await client.post(
+            "/api/v1/banking/accounts",
+            json={
+                "ledger_id": od_ledger["id"],
+                "bank_name": "Axis Bank",
+                "account_holder_name": "Bharat Hardware & Exports Pvt. Ltd.",
+                "account_number_masked": "XXXXXX7744",
+                "ifsc_or_routing_code": "UTIB0000774",
+                "default_csv_preset": "AXIS",
+            },
+        )
+    ).json()
+
+    # Two identical receipts on the same bank ledger (only 1st matched, 2nd still open)
+    va = (
+        await client.post(
+            "/api/v1/vouchers",
+            json={
+                "voucher_type": "RECEIPT",
+                "voucher_date": "2026-11-12",
+                "reference_no": "UTIBH26316118100",
+                "narration": "Receipt A 118100",
+                "lines": [
+                    {"ledger_id": od_ledger["id"], "debit_amount": "118100.0000", "credit_amount": "0.0000"},
+                    {"ledger_id": ledgers["1101"]["id"], "debit_amount": "0.0000", "credit_amount": "118100.0000"},
+                ],
+            },
+        )
+    ).json()
+    vb = (
+        await client.post(
+            "/api/v1/vouchers",
+            json={
+                "voucher_type": "RECEIPT",
+                "voucher_date": "2026-11-12",
+                "reference_no": "UTIBH26316118100",
+                "narration": "Receipt B 118100",
+                "lines": [
+                    {"ledger_id": od_ledger["id"], "debit_amount": "118100.0000", "credit_amount": "0.0000"},
+                    {"ledger_id": ledgers["1102"]["id"], "debit_amount": "0.0000", "credit_amount": "118100.0000"},
+                ],
+            },
+        )
+    ).json()
+    vl_a = next(ln for ln in va["lines"] if ln["ledger_code"] == "1016")
+    vl_b = next(ln for ln in vb["lines"] if ln["ledger_code"] == "1016")
+
+    csv_bytes = (
+        "Tran Date,Particulars,Chq No,Debit,Credit,Balance\n"
+        '12-11-2026,NEFT/UTIBH26316118100/PARTY,UTIBH26316118100,,"1,18,100.00","1,18,100.00"\n'
+    ).encode("utf-8")
+    imp = await client.post(
+        f"/api/v1/banking/accounts/{bank_acct['id']}/import-csv",
+        files={"file": ("axis.csv", csv_bytes, "text/csv")},
+        data={"preset": "AXIS"},
+    )
+    assert imp.status_code == 201
+    stmt_line = (
+        await client.get(f"/api/v1/banking/accounts/{bank_acct['id']}/statement-lines")
+    ).json()["items"][0]
+
+    # 1. Match full 118,100 against Voucher A -> succeeds and syncs status/allocated_amount
+    m1 = await client.post(
+        "/api/v1/banking/matches",
+        json={
+            "statement_line_id": stmt_line["id"],
+            "allocations": [{"voucher_line_id": vl_a["id"], "matched_amount": "118100.0000"}],
+        },
+    )
+    assert m1.status_code == 201, m1.text
+    assert m1.json()["status"] == "RECONCILED"
+    assert m1.json()["allocated_amount"] == "118100.0000"
+    assert m1.json()["remaining_amount"] == "0.0000"
+
+    # 2. Second allocation on same statement line -> 422 OVER_ALLOCATION
+    m2 = await client.post(
+        "/api/v1/banking/matches",
+        json={
+            "statement_line_id": stmt_line["id"],
+            "allocations": [{"voucher_line_id": vl_b["id"], "matched_amount": "118100.0000"}],
+        },
+    )
+    assert m2.status_code == 422
+    assert m2.json()["error_code"] == "OVER_ALLOCATION"
+
+    # 3. Repeated auto-reconcile must ignore already-reconciled line
+    auto1 = await client.post(
+        f"/api/v1/banking/accounts/{bank_acct['id']}/auto-reconcile",
+        json={"date_window_days": 3},
+    )
+    assert auto1.status_code == 200
+    assert auto1.json()["matched_count"] == 0
+    assert stmt_line["id"] not in auto1.json()["matched_ids"]
+
+    # 4. Simulate stale cache directly in SQL (allocated_amount=0, status=UNRECONCILED):
+    # live SQL SUM guard must STILL reject manual match, quick-add, and auto-reconcile.
+    await db_session.execute(
+        update(BankStatementLine)
+        .where(BankStatementLine.id == stmt_line["id"])
+        .values(allocated_amount=Decimal("0.0000"), status=StatementLineStatus.UNRECONCILED.value)
+    )
+    await db_session.commit()
+
+    m3 = await client.post(
+        "/api/v1/banking/matches",
+        json={
+            "statement_line_id": stmt_line["id"],
+            "allocations": [{"voucher_line_id": vl_b["id"], "matched_amount": "118100.0000"}],
+        },
+    )
+    assert m3.status_code == 422
+    assert m3.json()["error_code"] == "OVER_ALLOCATION"
+
+    qa_dup = await client.post(
+        f"/api/v1/banking/statement-lines/{stmt_line['id']}/quick-add",
+        json={
+            "voucher_type": "RECEIPT",
+            "offset_lines": [
+                {
+                    "ledger_id": ledgers["1102"]["id"],
+                    "debit_amount": "0.0000",
+                    "credit_amount": "118100.0000",
+                }
+            ],
+        },
+    )
+    assert qa_dup.status_code == 422
+
+    # Verify auto_reconcile skips stmt_line even with status UNRECONCILED when live_alloc > 0
+    auto2 = await client.post(
+        f"/api/v1/banking/accounts/{bank_acct['id']}/auto-reconcile",
+        json={"date_window_days": 3},
+    )
+    assert auto2.status_code == 200
+    assert auto2.json()["matched_count"] == 0
+    assert stmt_line["id"] not in auto2.json()["matched_ids"]
+
+
+@pytest.mark.asyncio
+async def test_overdraft_bank_od_brs_polarity_and_parser_drcr_periods(
+    client: AsyncClient,
+) -> None:
+    """
+    Verifies Bank OD A/c (CREDIT-normal overdraft ledger) BRS polarity end-to-end
+    with ledger_service._opening_signed / _split_signed_balance and 'Dr.'/'Cr.' CSV periods.
+    """
+    ledgers = await _get_ledgers_by_code(client)
+    grp_resp = await client.get("/api/v1/account-groups")
+    od_grp = next(g for g in grp_resp.json() if g["name"] == "Bank OD A/c")
+
+    # Overdraft opening balance: ₹1,00,000.00 Cr (signed -100,000.0000)
+    od_ledger = (
+        await client.post(
+            "/api/v1/ledgers",
+            json={
+                "group_id": od_grp["id"],
+                "code": "1025",
+                "name": "SBI Overdraft Facility",
+                "opening_balance": "100000.0000",
+                "opening_dr_cr": "CR",
+            },
+        )
+    ).json()
+    od_acct = (
+        await client.post(
+            "/api/v1/banking/accounts",
+            json={
+                "ledger_id": od_ledger["id"],
+                "bank_name": "SBI OD",
+                "account_holder_name": "Bharat Hardware & Exports Pvt. Ltd.",
+                "account_number_masked": "XXXXXX3399",
+                "ifsc_or_routing_code": "SBIN0000339",
+                "default_csv_preset": "SBI",
+            },
+        )
+    ).json()
+
+    # Record an issued cheque payment of 25,000 (uncleared as of statement date) -> books = -1,25,000 (Cr)
+    pay = await client.post(
+        "/api/v1/vouchers",
+        json={
+            "voucher_type": "PAYMENT",
+            "voucher_date": "2026-11-20",
+            "reference_no": "ODCHQ7001",
+            "narration": "Uncleared cheque issued on OD account",
+            "lines": [
+                {"ledger_id": ledgers["2101"]["id"], "debit_amount": "25000.0000", "credit_amount": "0.0000"},
+                {"ledger_id": od_ledger["id"], "debit_amount": "0.0000", "credit_amount": "25000.0000"},
+            ],
+        },
+    )
+    assert pay.status_code == 201, pay.text
+
+    # Statement has two cleared entries netting back to opening -1,00,000.00 Cr,
+    # recorded with Dr. / Cr. trailing periods:
+    # Opening -1,00,000 -> Deposit +15,000 -> -85,000 -> Withdrawal 15,000 -> -1,00,000.00 Dr.
+    od_csv = (
+        "Transaction Date,Transaction Remarks,Ref No.,Transaction Amount(INR),Cr/Dr,Balance(INR)\n"
+        '18/11/2026,NEFT CR-ODTEST1001,ODTEST1001,"15,000.00",Cr.,"85,000.00 Dr."\n'
+        '19/11/2026,NEFT DR-ODTEST1002,ODTEST1002,"15,000.00",Dr.,"1,00,000.00 Dr."\n'
+    ).encode("utf-8")
+    imp = await client.post(
+        f"/api/v1/banking/accounts/{od_acct['id']}/import-csv",
+        files={"file": ("od.csv", od_csv, "text/csv")},
+        data={"preset": "AUTO"},
+    )
+    assert imp.status_code == 201, imp.text
+
+    # Create matching books receipt & payment for those two statement lines and auto-reconcile
+    for vtype, ref, dr, cr in [
+        ("RECEIPT", "ODTEST1001", "15000.0000", "0.0000"),
+        ("PAYMENT", "ODTEST1002", "0.0000", "15000.0000"),
+    ]:
+        counter_code = "1101" if vtype == "RECEIPT" else "2101"
+        v = await client.post(
+            "/api/v1/vouchers",
+            json={
+                "voucher_type": vtype,
+                "voucher_date": "2026-11-18",
+                "reference_no": ref,
+                "narration": f"OD cleared {ref}",
+                "lines": [
+                    {"ledger_id": od_ledger["id"], "debit_amount": dr, "credit_amount": cr},
+                    {"ledger_id": ledgers[counter_code]["id"], "debit_amount": cr, "credit_amount": dr},
+                ],
+            },
+        )
+        assert v.status_code == 201
+
+    auto_od = await client.post(
+        f"/api/v1/banking/accounts/{od_acct['id']}/auto-reconcile",
+        json={"date_window_days": 3},
+    )
+    assert auto_od.status_code == 200
+    assert auto_od.json()["matched_count"] == 2
+
+    brs_od = (
+        await client.get(
+            f"/api/v1/banking/accounts/{od_acct['id']}/brs",
+            params={"as_of_date": "2026-11-30"},
+        )
+    ).json()
+    assert brs_od["books_balance_dr_cr"] == "CR"
+    assert brs_od["books_balance"] == "125000.0000"
+    assert brs_od["books_balance_signed"] == "-125000.0000"
+    assert brs_od["total_uncleared_payments"] == "25000.0000"
+    assert brs_od["computed_bank_balance"] == "-100000.0000"
+    assert brs_od["statement_closing_balance"] == "-100000.0000"
+    assert brs_od["reconciliation_variance"] == "0.0000"
+    assert brs_od["is_reconciled"] is True

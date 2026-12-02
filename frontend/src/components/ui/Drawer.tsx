@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { Button } from './Button'
@@ -13,6 +13,8 @@ export interface DrawerProps {
   footer?: ReactNode
   children: ReactNode
   widthClassName?: string
+  zIndexClassName?: string
+  initialFocusRef?: RefObject<HTMLElement | null>
 }
 
 export function Drawer({
@@ -24,7 +26,10 @@ export function Drawer({
   footer,
   children,
   widthClassName = 'w-full sm:max-w-[680px]',
+  zIndexClassName = 'z-[var(--z-drawer)]',
+  initialFocusRef,
 }: DrawerProps) {
+  const titleId = useId()
   const closeBtnRef = useRef<HTMLButtonElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
@@ -35,7 +40,11 @@ export function Drawer({
     document.body.style.overflow = 'hidden'
 
     const rafId = window.requestAnimationFrame(() => {
-      closeBtnRef.current?.focus()
+      if (initialFocusRef?.current) {
+        initialFocusRef.current.focus()
+      } else {
+        closeBtnRef.current?.focus()
+      }
     })
 
     return () => {
@@ -43,16 +52,16 @@ export function Drawer({
       document.body.style.overflow = originalOverflow
       previousFocusRef.current?.focus()
     }
-  }, [open])
+  }, [open, initialFocusRef])
 
   if (!open) return null
 
   return (
     <div
-      className="fixed inset-0 z-[var(--z-drawer)] flex justify-end print:hidden"
+      className={cn('fixed inset-0 flex justify-end print:hidden', zIndexClassName)}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="drawer-title"
+      aria-labelledby={titleId}
     >
       {/* Backdrop */}
       <div
@@ -73,7 +82,7 @@ export function Drawer({
         <div className="shrink-0 border-b border-border-subtle bg-raised px-4 py-3.5 sm:px-6">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 id="drawer-title" className="type-h2">
+              <h2 id={titleId} className="type-h2">
                 {title}
               </h2>
               {subtitle ? (

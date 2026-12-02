@@ -71,6 +71,53 @@ _RAW_DIGITS_9_RE = re.compile(r"\d{9,}")
 _SQLITE_IN_CHUNK_SIZE = 400
 
 
+async def _fetch_live_statement_line_allocated(
+    db: AsyncSession, company_id: int, statement_line_id: int
+) -> Decimal:
+    """Queries live SUM(matched_amount) across POSTED vouchers only."""
+    total = (
+        await db.execute(
+            select(
+                func.coalesce(
+                    func.sum(ReconciliationMatch.matched_amount),
+                    _MONEY_ZERO,
+                    type_=MoneyNumeric18_4(),
+                )
+            )
+            .join(VoucherLine, ReconciliationMatch.voucher_line_id == VoucherLine.id)
+            .join(Voucher, VoucherLine.voucher_id == Voucher.id)
+            .where(
+                ReconciliationMatch.company_id == company_id,
+                ReconciliationMatch.statement_line_id == statement_line_id,
+                Voucher.status == VoucherStatus.POSTED.value,
+            )
+        )
+    ).scalar_one()
+    return quantize_money(total)
+
+
+async def _sync_statement_line_allocation(
+    db: AsyncSession, stmt_line: BankStatementLine, company_id: int
+) -> None:
+    """
+    Recomputes BankStatementLine.allocated_amount and .status from a live SQL
+    SUM over reconciliation_matches inside the active write transaction.
+    """
+    allocated = await _fetch_live_statement_line_allocated(
+        db, company_id, stmt_line.id
+    )
+    stmt_line.allocated_amount = allocated
+    line_total = stmt_line.line_amount
+    if stmt_line.status != StatementLineStatus.IGNORED.value:
+        if allocated <= ZERO:
+            stmt_line.status = StatementLineStatus.UNRECONCILED.value
+        elif allocated < line_total:
+            stmt_line.status = StatementLineStatus.PARTIAL.value
+        else:
+            stmt_line.status = StatementLineStatus.RECONCILED.value
+    await db.flush()
+
+
 async def _get_bank_account_orm(
     db: AsyncSession, company_id: int, bank_account_id: int
 ) -> BankAccount:
@@ -134,7 +181,12 @@ async def _fetch_allocated_by_voucher_line(
                     type_=MoneyNumeric18_4(),
                 ),
             )
-            .where(ReconciliationMatch.company_id == company_id)
+            .join(VoucherLine, ReconciliationMatch.voucher_line_id == VoucherLine.id)
+            .join(Voucher, VoucherLine.voucher_id == Voucher.id)
+            .where(
+                ReconciliationMatch.company_id == company_id,
+                Voucher.status == VoucherStatus.POSTED.value,
+            )
             .group_by(ReconciliationMatch.voucher_line_id)
         )
         for vline_id, total in (await db.execute(stmt)).all():
@@ -152,9 +204,12 @@ async def _fetch_allocated_by_voucher_line(
                     type_=MoneyNumeric18_4(),
                 ),
             )
+            .join(VoucherLine, ReconciliationMatch.voucher_line_id == VoucherLine.id)
+            .join(Voucher, VoucherLine.voucher_id == Voucher.id)
             .where(
                 ReconciliationMatch.company_id == company_id,
                 ReconciliationMatch.voucher_line_id.in_(chunk),
+                Voucher.status == VoucherStatus.POSTED.value,
             )
             .group_by(ReconciliationMatch.voucher_line_id)
         )
@@ -202,6 +257,13 @@ async def _fetch_open_book_lines(
     return open_items
 
 
+def _ref_matches_bounded(ext_ref: str, text: str) -> bool:
+    if not text:
+        return False
+    pattern = rf"(?<![A-Z0-9])0*{re.escape(ext_ref)}(?![A-Z0-9])"
+    return re.search(pattern, text.upper()) is not None
+
+
 def _score_candidate(
     stmt_line: BankStatementLine,
     vline: VoucherLine,
@@ -219,14 +281,27 @@ def _score_candidate(
     ref_score = 0
     ext_ref = (stmt_line.extracted_ref or "").strip().upper()
     if ext_ref:
-        haystacks = (
-            voucher.reference_no or "",
-            voucher.voucher_number or "",
-            voucher.narration or "",
-            vline.line_narration or "",
-        )
-        if any(ext_ref in h.upper() for h in haystacks if h):
-            ref_score = 15
+        # Short pure-digit refs (e.g. 4-digit cheque '2026') only match explicit reference_no
+        # or cheque-prefixed narrations to avoid false hits on calendar years in narrations.
+        if ext_ref.isdigit() and len(ext_ref) <= 6:
+            if _ref_matches_bounded(ext_ref, voucher.reference_no or ""):
+                ref_score = 15
+            else:
+                chq_re = rf"\b(?:CHQ|CHEQUE|CLG)[ .:/#-]*0*{re.escape(ext_ref)}(?!\d)"
+                if re.search(
+                    chq_re,
+                    f"{voucher.narration or ''} {vline.line_narration or ''}".upper(),
+                ):
+                    ref_score = 15
+        else:
+            haystacks = (
+                voucher.reference_no or "",
+                voucher.voucher_number or "",
+                voucher.narration or "",
+                vline.line_narration or "",
+            )
+            if any(_ref_matches_bounded(ext_ref, h) for h in haystacks):
+                ref_score = 15
 
     reasons: list[str] = []
     if amount_score > 0:
@@ -573,6 +648,7 @@ async def _auto_reconcile_in_tx(
                     BankStatementLine.status == StatementLineStatus.UNRECONCILED.value,
                 )
                 .order_by(BankStatementLine.txn_date.asc(), BankStatementLine.id.asc())
+                .with_for_update()
             )
         )
         .scalars()
@@ -599,6 +675,9 @@ async def _auto_reconcile_in_tx(
     stmt_by_id = {sl.id: sl for sl in stmt_lines}
 
     for sl in stmt_lines:
+        live_alloc = await _fetch_live_statement_line_allocated(db, company_id, sl.id)
+        if live_alloc > ZERO:
+            continue
         need_debit = sl.is_deposit
         for vl, _already, rem in unallocated_book:
             dr = quantize_money(vl.debit_amount)
@@ -638,6 +717,8 @@ async def _auto_reconcile_in_tx(
 
     if matched_ids:
         await db.flush()
+        for sl_id in matched_ids:
+            await _sync_statement_line_allocation(db, stmt_by_id[sl_id], company_id)
 
     return AutoReconcileResponse(
         bank_account_id=bank_account.id,
@@ -940,6 +1021,7 @@ async def allocate_matches(
                 BankStatementLine.id == payload.statement_line_id,
                 BankStatementLine.company_id == company.id,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if stmt_line is None:
@@ -961,10 +1043,14 @@ async def allocate_matches(
     requested_total = sum(
         (quantize_money(a.matched_amount) for a in payload.allocations), ZERO
     )
-    if requested_total > stmt_line.remaining_amount:
+    live_allocated = await _fetch_live_statement_line_allocated(
+        db, company.id, stmt_line.id
+    )
+    live_remaining = quantize_money(stmt_line.line_amount - live_allocated)
+    if requested_total > live_remaining:
         raise BankingOverAllocationError(
             f"Allocation total ₹{format_money_str(requested_total)} exceeds statement line "
-            f"remaining amount ₹{format_money_str(stmt_line.remaining_amount)}."
+            f"remaining amount ₹{format_money_str(live_remaining)}."
         )
 
     vlines = list(
@@ -977,6 +1063,7 @@ async def allocate_matches(
                     .selectinload(VoucherLine.ledger)
                 )
                 .where(VoucherLine.id.in_(list(seen_vlines)))
+                .with_for_update()
             )
         )
         .scalars()
@@ -989,7 +1076,7 @@ async def allocate_matches(
 
     bank_ledger_id = stmt_line.bank_account.ledger_id
     stmt_is_deposit = stmt_line.is_deposit
-    prior_stmt_alloc = quantize_money(stmt_line.allocated_amount)
+    prior_stmt_alloc = live_allocated
 
     for item in payload.allocations:
         vl = vlines_by_id.get(item.voucher_line_id)
@@ -1051,10 +1138,17 @@ async def allocate_matches(
         )
         db.add(match)
 
-    await db.flush()
-    await _commit_or_handle_lock(
-        db, "Reconciliation allocation conflict; please retry."
-    )
+    try:
+        await db.flush()
+        await _sync_statement_line_allocation(db, stmt_line, company.id)
+        await _commit_or_handle_lock(
+            db, "Reconciliation allocation conflict; please retry."
+        )
+    except IntegrityError as exc:
+        await db.rollback()
+        raise InvalidReconciliationError(
+            "One or more statement-to-voucher allocations already exist."
+        ) from exc
     return await _load_and_serialize_statement_line(db, company.id, stmt_line.id)
 
 
@@ -1077,6 +1171,7 @@ async def unmatch_allocation(
                 ReconciliationMatch.id == match_id,
                 ReconciliationMatch.company_id == company.id,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if match is None:
@@ -1088,6 +1183,7 @@ async def unmatch_allocation(
         stmt_line.matches.remove(match)
     await db.delete(match)
     await db.flush()
+    await _sync_statement_line_allocation(db, stmt_line, company.id)
     await _commit_or_handle_lock(db, "Failed to unmatch allocation; please retry.")
     return await _load_and_serialize_statement_line(db, company.id, stmt_line_id)
 
@@ -1110,6 +1206,7 @@ async def set_statement_line_ignored(
                 BankStatementLine.id == statement_line_id,
                 BankStatementLine.company_id == company.id,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if stmt_line is None:
@@ -1118,10 +1215,10 @@ async def set_statement_line_ignored(
         )
 
     if is_ignored:
-        if (
-            quantize_money(stmt_line.allocated_amount) > ZERO
-            or len(stmt_line.matches) > 0
-        ):
+        live_alloc = await _fetch_live_statement_line_allocated(
+            db, company.id, stmt_line.id
+        )
+        if live_alloc > ZERO or len(stmt_line.matches) > 0:
             raise InvalidReconciliationError(
                 "Unmatch existing allocations before marking a statement line as IGNORED."
             )
@@ -1158,6 +1255,7 @@ async def quick_add_and_reconcile(
                 BankStatementLine.id == statement_line_id,
                 BankStatementLine.company_id == company.id,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if stmt_line is None:
@@ -1168,7 +1266,10 @@ async def quick_add_and_reconcile(
         raise InvalidReconciliationError(
             "Cannot quick-add a voucher for an IGNORED statement line."
         )
-    bank_amount = stmt_line.remaining_amount
+    live_alloc = await _fetch_live_statement_line_allocated(
+        db, company.id, stmt_line.id
+    )
+    bank_amount = quantize_money(stmt_line.line_amount - live_alloc)
     if bank_amount <= ZERO:
         raise InvalidReconciliationError(
             f"Statement line #{stmt_line.id} is already fully reconciled."
@@ -1256,19 +1357,19 @@ async def quick_add_and_reconcile(
                 "Failed to resolve posted bank voucher line for reconciliation."
             )
 
-        prior_alloc = quantize_money(stmt_line.allocated_amount)
         match = ReconciliationMatch(
             company_id=company.id,
             statement_line=stmt_line,
             voucher_line_id=bank_vline.id,
             matched_amount=bank_amount,
             match_method=(
-                MatchMethod.SPLIT.value if prior_alloc > ZERO else MatchMethod.MANUAL.value
+                MatchMethod.SPLIT.value if live_alloc > ZERO else MatchMethod.MANUAL.value
             ),
             confidence_score=100,
         )
         db.add(match)
         await db.flush()
+        await _sync_statement_line_allocation(db, stmt_line, company.id)
         await db.commit()
     except Exception:
         if db.in_transaction():
@@ -1494,13 +1595,14 @@ async def compute_brs(
         - total_direct_bank_debits
     )
 
-    # Step E: Latest imported statement closing balance <= eff_as_of
+    # Step E: Latest imported non-ignored statement closing balance <= eff_as_of
     latest_stmt = (
         await db.execute(
             select(BankStatementLine)
             .where(
                 BankStatementLine.company_id == company.id,
                 BankStatementLine.bank_account_id == bank_account.id,
+                BankStatementLine.status != StatementLineStatus.IGNORED.value,
                 BankStatementLine.txn_date <= eff_as_of,
                 BankStatementLine.closing_balance.is_not(None),
             )

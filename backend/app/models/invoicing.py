@@ -14,6 +14,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from app.models.gst import GstTaxSlab
     from app.models.inventory import Godown, InventoryItem
     from app.models.ledger import Voucher
+    from app.models.tax_compliance import TdsSection
 
 
 def _utc_now() -> datetime:
@@ -80,7 +82,8 @@ class Invoice(Base):
         CheckConstraint(
             "subtotal >= 0 AND total_discount >= 0 AND taxable_total >= 0 "
             "AND cgst_total >= 0 AND sgst_total >= 0 AND igst_total >= 0 "
-            "AND cess_total >= 0 AND tax_total >= 0 AND grand_total >= 0 AND total_cogs >= 0",
+            "AND cess_total >= 0 AND tax_total >= 0 AND grand_total >= 0 "
+            "AND total_cogs >= 0 AND tds_amount >= 0",
             name="non_negative_invoice_totals",
         ),
         Index(
@@ -89,6 +92,11 @@ class Invoice(Base):
             "invoice_date",
             "invoice_type",
             "status",
+        ),
+        Index(
+            "ix_invoices_company_irn",
+            "company_id",
+            "irn",
         ),
     )
 
@@ -162,6 +170,21 @@ class Invoice(Base):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=InvoiceStatus.DRAFT.value
     )
+    irn: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ack_no: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ack_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    signed_qr_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_itc_eligible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    tds_section_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tds_sections.id", ondelete="RESTRICT"), nullable=True
+    )
+    tds_amount: Mapped[Decimal] = mapped_column(
+        MoneyNumeric18_4, nullable=False, default=ZERO, server_default="0"
+    )
     narration: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     cancelled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -175,6 +198,7 @@ class Invoice(Base):
     )
 
     voucher: Mapped["Voucher | None"] = relationship(lazy="selectin")
+    tds_section: Mapped["TdsSection | None"] = relationship(lazy="selectin")
     lines: Mapped[list["InvoiceLine"]] = relationship(
         back_populates="invoice",
         cascade="all, delete-orphan",

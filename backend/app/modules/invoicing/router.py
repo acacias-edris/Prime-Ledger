@@ -14,6 +14,7 @@ from app.modules.invoicing.schemas import (
     InvoiceCreate,
     InvoiceDetailRead,
     InvoiceListItem,
+    InvoiceUpdate,
 )
 
 router = APIRouter(prefix="/api/v1/invoices", tags=["invoicing"])
@@ -58,6 +59,19 @@ async def get_invoice_endpoint(
     company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> InvoiceDetailRead:
     return await service.get_invoice_detail(db, invoice_id, company_id=company_id)
+
+
+@router.patch("/{invoice_id}", response_model=InvoiceDetailRead)
+@router.put("/{invoice_id}", response_model=InvoiceDetailRead)
+async def update_invoice_endpoint(
+    invoice_id: int,
+    payload: InvoiceUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int | None, Query(ge=1)] = None,
+) -> InvoiceDetailRead:
+    return await service.update_invoice(
+        db, invoice_id, payload, company_id=company_id
+    )
 
 
 @router.post("/{invoice_id}/post", response_model=InvoiceDetailRead)

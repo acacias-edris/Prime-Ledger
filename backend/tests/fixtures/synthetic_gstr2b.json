@@ -1,0 +1,123 @@
+{
+  "data": {
+    "gstin": "09AAACT0000A1ZD",
+    "rtnprd": "112026",
+    "docdata": {
+      "b2b": [
+        {
+          "ctin": "09AAACT0003C1Z6",
+          "trdnm": "Sharda Metals & Cables",
+          "supfildt": "11-12-2026",
+          "inv": [
+            {
+              "inum": "SMC-26/001",
+              "dt": "05-11-2026",
+              "val": 11800.50,
+              "pos": "09",
+              "rev": "N",
+              "typ": "R",
+              "txval": 10000.00,
+              "cgst": 900.25,
+              "sgst": 900.25,
+              "igst": 0.00,
+              "cess": 0.00,
+              "itcavl": "Y",
+              "srctyp": "E-Invoice"
+            }
+          ]
+        },
+        {
+          "ctin": "07AAACK4444D1ZW",
+          "trdnm": "Kalyani Freight & Logistics",
+          "supfildt": "12-12-2026",
+          "inv": [
+            {
+              "inum": "KFL/26/088",
+              "dt": "10-11-2026",
+              "val": 23780.00,
+              "pos": "09",
+              "rev": "N",
+              "typ": "R",
+              "txval": 20000.00,
+              "igst": 3780.00,
+              "cgst": 0.00,
+              "sgst": 0.00,
+              "cess": 0.00,
+              "itcavl": "Y",
+              "srctyp": "GSTR-1"
+            }
+          ]
+        },
+        {
+          "ctin": "27AAACS5555E1ZE",
+          "trdnm": "=SUM(A1:A2) Test Traders",
+          "supfildt": "12-12-2026",
+          "inv": [
+            {
+              "inum": "TST/26/404",
+              "dt": "12-11-2026",
+              "val": 17700.00,
+              "pos": "09",
+              "rev": "N",
+              "typ": "R",
+              "txval": 15000.00,
+              "igst": 2700.00,
+              "cgst": 0.00,
+              "sgst": 0.00,
+              "cess": 0.00,
+              "itcavl": "Y",
+              "srctyp": "GSTR-1"
+            }
+          ]
+        },
+        {
+          "ctin": "27AAAAR6666F1ZB",
+          "trdnm": "Deccan GTA Services",
+          "supfildt": "11-12-2026",
+          "inv": [
+            {
+              "inum": "GTA/26/109",
+              "dt": "15-11-2026",
+              "val": 8400.00,
+              "pos": "09",
+              "rev": "Y",
+              "typ": "R",
+              "txval": 8000.00,
+              "igst": 400.00,
+              "cgst": 0.00,
+              "sgst": 0.00,
+              "cess": 0.00,
+              "itcavl": "Y",
+              "srctyp": "GSTR-1"
+            }
+          ]
+        }
+      ],
+      "cdnr": [
+        {
+          "ctin": "09AAACT0003C1Z6",
+          "trdnm": "Sharda Metals & Cables",
+          "supfildt": "12-12-2026",
+          "nt": [
+            {
+              "ntnum": "SMC-CN-09",
+              "dt": "18-11-2026",
+              "ntty": "C",
+              "val": 2360.00,
+              "pos": "09",
+              "rev": "N",
+              "typ": "R",
+              "txval": 2000.00,
+              "cgst": 180.00,
+              "sgst": 180.00,
+              "igst": 0.00,
+              "cess": 0.00,
+              "itcavl": "Y",
+              "srctyp": "GSTR-1"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -56,6 +56,12 @@ const WORKSPACE_COMMANDS = [
   { id: 'banking', label: 'Banking & Reconciliation', meta: 'HDFC · Split-Screen Recon' },
   { id: 'banking-upload', label: 'Upload Bank Statement CSV', meta: 'HDFC · SBI · ICICI · Axis' },
   { id: 'banking-brs', label: 'Bank Reconciliation Statement (BRS)', meta: 'Books vs Bank Proof' },
+  { id: 'tax', label: 'GST & Tax Hub', meta: 'GSTR-1 · 2B · 3B · E-Invoice · TDS' },
+  { id: 'tax-gstr1', label: 'GSTR-1 Export (v3.2.4)', meta: 'B2B · B2CL · HSN Split · Doc Issue' },
+  { id: 'tax-gstr2b', label: 'GSTR-2B & IMS Recon', meta: '3-Way Recon · 1-Click Draft Purchase' },
+  { id: 'tax-gstr3b', label: 'GSTR-3B ITC Set-Off', meta: 'Rule 88A · Rule 86B · TAX_SETOFF' },
+  { id: 'tax-einvoice', label: 'E-Invoice INV-01 v1.1', meta: '30-Day Window · Record IRN Lock' },
+  { id: 'tax-tds', label: 'TDS & Form 26Q', meta: '194C/J/I/H/Q · ITNS 281 · Sec 206AA' },
 ]
 
 function getVoucherIcon(type: ApiVoucherType): ReactNode {

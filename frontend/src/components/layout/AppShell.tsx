@@ -125,8 +125,7 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'tax',
     label: 'GST & Tax',
-    section: 'upcoming',
-    milestoneTag: 'M5',
+    section: 'core',
     icon: <FileCheck2 className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
@@ -266,7 +265,7 @@ export function AppShell({
                   LedgerPrime
                 </p>
                 <p className="truncate font-mono text-[11px] text-muted-text">
-                  v0.4 · Banking &amp; BRS
+                  v0.5 · GST Returns &amp; TDS
                 </p>
               </div>
             </div>

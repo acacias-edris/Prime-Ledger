@@ -23,8 +23,9 @@ import {
   INDIAN_GST_STATES,
   type GstSupplyType,
 } from '../../lib/gstMath'
-import { ApiError } from '../../lib/api'
+import { ApiError, type LedgerDTO } from '../../lib/api'
 import { useCompanyContext, useLedgers } from '../../hooks/useAccounting'
+import { CreateLedgerDrawer } from '../accounting/CreateLedgerDrawer'
 import {
   useCreateInvoice,
   useGodowns,
@@ -35,6 +36,12 @@ import {
   type InvoiceDetailDTO,
   type InvoiceType,
 } from '../../api/gstInventory'
+import {
+  useTdsPreview,
+  useTdsSections,
+  type DraftPurchasePayloadDTO,
+  type TdsPreviewPayload,
+} from '../../hooks/useIndiaTax'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
@@ -82,6 +89,8 @@ const invoiceBuilderSchema = z.object({
   party_ledger_id: z.string().min(1, 'Select a customer or vendor'),
   place_of_supply: z.string().min(2, 'Select Place of Supply'),
   is_rcm: z.boolean(),
+  is_itc_eligible: z.boolean(),
+  tds_section_id: z.string(),
   enable_round_off: z.boolean(),
   original_invoice_id: z.string(),
   supplier_invoice_no: z.string().trim().max(64),
@@ -118,27 +127,36 @@ function addDaysIso(isoDate: string, days: number): string {
 export interface InvoiceBuilderPageProps {
   initialType: InvoiceType
   initialOriginalId?: number | null
+  prefillDraftPurchase?: DraftPurchasePayloadDTO | null
   onBack: () => void
   onSaved: (invoice: InvoiceDetailDTO, openPrint: boolean) => void
+  onNotify?: (message: string) => void
 }
 
 export function InvoiceBuilderPage({
   initialType,
   initialOriginalId = null,
+  prefillDraftPurchase = null,
   onBack,
   onSaved,
+  onNotify,
 }: InvoiceBuilderPageProps) {
   const companyQuery = useCompanyContext()
   const ledgersQuery = useLedgers()
   const itemsQuery = useInventoryItems()
   const godownsQuery = useGodowns()
   const slabsQuery = useTaxSlabs()
+  const tdsSectionsQuery = useTdsSections(true)
   const postedInvoicesQuery = useInvoices({ status: 'POSTED' })
   const [selectedOriginalId, setSelectedOriginalId] = useState<number | null>(initialOriginalId)
+  const [createPartyOpen, setCreatePartyOpen] = useState(false)
+  const [recentlyCreatedParty, setRecentlyCreatedParty] = useState<LedgerDTO | null>(null)
   const origDetailQuery = useInvoiceDetail(selectedOriginalId)
   const createInvoice = useCreateInvoice()
 
   const prefilledOrigRef = useRef<number | null>(null)
+  const prefilledDraftKeyRef = useRef<string | null>(null)
+  const [debouncedTdsPayload, setDebouncedTdsPayload] = useState<TdsPreviewPayload | null>(null)
   const [activeSubmitIntent, setActiveSubmitIntent] = useState<'DRAFT' | 'POSTED' | 'POST_PRINT'>(
     'POSTED',
   )
@@ -152,10 +170,17 @@ export function InvoiceBuilderPage({
 
   const company = companyQuery.data
   const originState = company?.state_code ?? '09'
-  const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
+  const ledgers = useMemo(() => {
+    const base = ledgersQuery.data ?? []
+    if (recentlyCreatedParty && !base.some((l) => l.id === recentlyCreatedParty.id)) {
+      return [...base, recentlyCreatedParty]
+    }
+    return base
+  }, [ledgersQuery.data, recentlyCreatedParty])
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data])
   const godowns = useMemo(() => godownsQuery.data ?? [], [godownsQuery.data])
   const slabs = useMemo(() => slabsQuery.data ?? [], [slabsQuery.data])
+  const tdsSections = useMemo(() => tdsSectionsQuery.data ?? [], [tdsSectionsQuery.data])
   const defaultGodown = useMemo(
     () => godowns.find((g) => g.is_default) ?? godowns[0],
     [godowns],
@@ -180,6 +205,8 @@ export function InvoiceBuilderPage({
       party_ledger_id: '',
       place_of_supply: originState,
       is_rcm: false,
+      is_itc_eligible: true,
+      tds_section_id: '',
       enable_round_off: true,
       original_invoice_id: initialOriginalId ? String(initialOriginalId) : '',
       supplier_invoice_no: '',
@@ -210,6 +237,7 @@ export function InvoiceBuilderPage({
   const watchedSupply = useWatch({ control, name: 'supply_type' })
   const watchedPos = useWatch({ control, name: 'place_of_supply' })
   const watchedRcm = useWatch({ control, name: 'is_rcm' })
+  const watchedTdsSectionId = useWatch({ control, name: 'tds_section_id' })
   const watchedRoundOff = useWatch({ control, name: 'enable_round_off' })
   const watchedPartyId = useWatch({ control, name: 'party_ledger_id' })
   const watchedOriginalId = useWatch({ control, name: 'original_invoice_id' })
@@ -222,8 +250,68 @@ export function InvoiceBuilderPage({
     setValue('invoice_type', initialType)
     if (initialType === 'SALES' || initialType === 'CREDIT_NOTE') {
       setValue('is_rcm', false)
+      setValue('tds_section_id', '')
     }
   }, [initialType, setValue])
+
+  // Auto-prefill Purchase Bill when launched from GSTR-2B "Draft Purchase"
+  useEffect(() => {
+    if (!prefillDraftPurchase) return
+    const key = `${prefillDraftPurchase.supplier_gstin}:${prefillDraftPurchase.supplier_invoice_no}`
+    if (prefilledDraftKeyRef.current === key) return
+    if (ledgers.length === 0) return
+    prefilledDraftKeyRef.current = key
+
+    const matchedParty = ledgers.find(
+      (l) =>
+        (l.party_gstin ?? '').trim().toUpperCase() ===
+        prefillDraftPurchase.supplier_gstin.trim().toUpperCase(),
+    )
+    const firstLn = prefillDraftPurchase.lines[0]
+    const targetRate = firstLn
+      ? Number(firstLn.igst_rate) + Number(firstLn.cgst_rate) + Number(firstLn.sgst_rate)
+      : 18
+    const matchedSlab = slabs.find(
+      (s) => Math.abs(Number(s.igst_rate) - targetRate) < 0.05,
+    )
+
+    reset({
+      invoice_type: 'PURCHASE',
+      supply_type: 'REGULAR',
+      invoice_date: prefillDraftPurchase.supplier_invoice_date || '2026-11-27',
+      due_date: '',
+      party_ledger_id: matchedParty ? String(matchedParty.id) : '',
+      place_of_supply: prefillDraftPurchase.place_of_supply || originState,
+      is_rcm: prefillDraftPurchase.is_rcm,
+      is_itc_eligible: firstLn ? firstLn.is_itc_eligible : true,
+      tds_section_id: matchedParty?.default_tds_section_id
+        ? String(matchedParty.default_tds_section_id)
+        : '',
+      enable_round_off: true,
+      original_invoice_id: '',
+      supplier_invoice_no: prefillDraftPurchase.supplier_invoice_no,
+      supplier_invoice_date: prefillDraftPurchase.supplier_invoice_date,
+      narration: `GSTR-2B recon import (${prefillDraftPurchase.supplier_name})`,
+      lines: [
+        {
+          item_id: '',
+          godown_id: '',
+          description:
+            firstLn?.description ??
+            `Purchase from ${prefillDraftPurchase.supplier_name}`,
+          hsn_sac_code: firstLn?.hsn_sac_code ?? '',
+          uqc_code: firstLn?.uqc_code ?? 'NOS',
+          quantity: firstLn?.quantity ?? '1.0000',
+          unit_price: firstLn?.unit_price ?? prefillDraftPurchase.taxable_value,
+          discount_mode: 'PCT',
+          discount_value: '0.00',
+          tax_slab_id: matchedSlab ? String(matchedSlab.id) : '',
+          is_itc_eligible: firstLn ? firstLn.is_itc_eligible : true,
+          batch_ref: '',
+        },
+      ],
+    })
+  }, [ledgers, originState, prefillDraftPurchase, reset, slabs])
 
   // Default godown once loaded
   useEffect(() => {
@@ -252,6 +340,8 @@ export function InvoiceBuilderPage({
       party_ledger_id: String(orig.party_ledger_id),
       place_of_supply: orig.place_of_supply,
       is_rcm: orig.is_rcm,
+      is_itc_eligible: orig.is_itc_eligible ?? true,
+      tds_section_id: '',
       enable_round_off: true,
       original_invoice_id: String(orig.id),
       supplier_invoice_no: orig.supplier_invoice_no ?? '',
@@ -280,12 +370,59 @@ export function InvoiceBuilderPage({
   )
 
   const isBuySideDoc = watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
+  const isSalesSide = !isBuySideDoc
   const effectiveOriginState =
     (watchedType === 'CREDIT_NOTE' || watchedType === 'DEBIT_NOTE') && origDetailQuery.data
       ? origDetailQuery.data.origin_state_code
       : isBuySideDoc
         ? (selectedParty?.party_state_code ?? originState)
         : originState
+
+  // Bind Alt+C while on the Invoice Builder to open inline + New Party drawer
+  useEffect(() => {
+    const handleAltC = (event: KeyboardEvent) => {
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.key.toLowerCase() === 'c' || event.code === 'KeyC')
+      ) {
+        if (createPartyOpen || document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          return
+        }
+        event.preventDefault()
+        setCreatePartyOpen(true)
+      }
+    }
+    window.addEventListener('keydown', handleAltC)
+    return () => window.removeEventListener('keydown', handleAltC)
+  }, [createPartyOpen])
+
+  const handlePartyCreated = useCallback(
+    (ledger: LedgerDTO) => {
+      setRecentlyCreatedParty(ledger)
+      setValue('party_ledger_id', String(ledger.id), { shouldValidate: true })
+      if (watchedSupply === 'EXPORT_LUT' || watchedSupply === 'EXPORT_WPAY') {
+        setValue('place_of_supply', '96', { shouldValidate: true })
+      } else if (watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE') {
+        setValue('place_of_supply', originState, { shouldValidate: true })
+      } else if (ledger.party_state_code) {
+        setValue('place_of_supply', ledger.party_state_code, { shouldValidate: true })
+      } else {
+        setValue('place_of_supply', originState, { shouldValidate: true })
+      }
+      if (ledger.credit_days > 0 && watchedDate) {
+        setValue('due_date', addDaysIso(watchedDate, ledger.credit_days))
+      }
+      if (watchedType === 'PURCHASE') {
+        setValue(
+          'tds_section_id',
+          ledger.default_tds_section_id ? String(ledger.default_tds_section_id) : '',
+        )
+      }
+    },
+    [originState, setValue, watchedDate, watchedSupply, watchedType],
+  )
 
   const handlePartyChange = useCallback(
     (ledgerIdStr: string) => {
@@ -303,6 +440,12 @@ export function InvoiceBuilderPage({
       }
       if (party.credit_days > 0 && watchedDate) {
         setValue('due_date', addDaysIso(watchedDate, party.credit_days))
+      }
+      if (watchedType === 'PURCHASE') {
+        setValue(
+          'tds_section_id',
+          party.default_tds_section_id ? String(party.default_tds_section_id) : '',
+        )
       }
     },
     [ledgers, originState, setValue, watchedDate, watchedSupply, watchedType],
@@ -406,6 +549,87 @@ export function InvoiceBuilderPage({
     )
   }, [slabs, watchedLines, effectiveOriginState, watchedPos, watchedSupply, watchedRcm, watchedRoundOff])
 
+  const tdsPreviewEligible =
+    watchedType === 'PURCHASE' &&
+    Boolean(watchedPartyId) &&
+    Boolean(watchedTdsSectionId) &&
+    preview.taxableTotalScaled > 0n &&
+    Boolean(watchedDate)
+
+  useEffect(() => {
+    if (!tdsPreviewEligible) return
+    const timer = window.setTimeout(() => {
+      setDebouncedTdsPayload({
+        vendor_ledger_id: Number(watchedPartyId),
+        tds_section_id: Number(watchedTdsSectionId),
+        gross_amount: fromScaledInt(preview.taxableTotalScaled, 4),
+        deduction_date: watchedDate,
+      })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [tdsPreviewEligible, watchedPartyId, watchedTdsSectionId, preview.taxableTotalScaled, watchedDate])
+
+  const tdsPreviewQuery = useTdsPreview(tdsPreviewEligible ? debouncedTdsPayload : null)
+
+  const selectedTdsSection = useMemo(
+    () => tdsSections.find((s) => String(s.id) === watchedTdsSectionId) ?? null,
+    [tdsSections, watchedTdsSectionId],
+  )
+
+  // Exact BigInt TDS calculation (preferring authoritative cumulative/Sec 206AA server response)
+  const tdsSummary = useMemo(() => {
+    if (watchedType !== 'PURCHASE' || !selectedTdsSection) {
+      return {
+        active: false,
+        tdsScaled: 0n,
+        netPayableScaled: preview.grandTotalScaled,
+        rateLabel: '0.00%',
+        triggerLabel: 'None',
+        sec206aa: false,
+      }
+    }
+    const srv = tdsPreviewQuery.data
+    if (srv && srv.tds_section_id === selectedTdsSection.id) {
+      const tdsScaled = toScaledInt(srv.tds_amount)
+      const net = preview.grandTotalScaled > tdsScaled ? preview.grandTotalScaled - tdsScaled : 0n
+      const triggerMap: Record<string, string> = {
+        BELOW_THRESHOLD: 'Below Threshold',
+        SINGLE_TXN_THRESHOLD: 'Single Txn Triggered',
+        ANNUAL_AGGREGATE_CATCHUP: 'Cumulative Catch-Up',
+        ANNUAL_AGGREGATE: 'Annual Aggregate',
+        ANNUAL_EXCESS_194Q: 'Sec 194Q Excess > ₹50L',
+        NO_THRESHOLD: 'Triggered',
+      }
+      return {
+        active: true,
+        tdsScaled,
+        netPayableScaled: net,
+        rateLabel: `${Number(srv.rate).toFixed(2)}%`,
+        triggerLabel: srv.sec_206aa_applied
+          ? 'Sec 206AA 20% No-PAN'
+          : (triggerMap[srv.trigger_reason] ?? srv.trigger_reason),
+        sec206aa: srv.sec_206aa_applied,
+      }
+    }
+    const hasPan = Boolean(selectedParty?.party_pan && /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(selectedParty.party_pan))
+    const fallbackRateStr = !hasPan
+      ? selectedTdsSection.rate_no_pan
+      : selectedParty?.deductee_type === 'INDIVIDUAL_HUF'
+        ? selectedTdsSection.rate_individual_huf
+        : selectedTdsSection.rate_company_other
+    const rateScaled = toScaledInt(fallbackRateStr)
+    const tdsScaled = (preview.taxableTotalScaled * rateScaled) / 1_000_000n
+    const net = preview.grandTotalScaled > tdsScaled ? preview.grandTotalScaled - tdsScaled : 0n
+    return {
+      active: true,
+      tdsScaled,
+      netPayableScaled: net,
+      rateLabel: `${Number(fallbackRateStr).toFixed(2)}%`,
+      triggerLabel: !hasPan ? 'Sec 206AA 20% No-PAN (Est.)' : 'Calculating…',
+      sec206aa: !hasPan,
+    }
+  }, [watchedType, selectedTdsSection, tdsPreviewQuery.data, preview.grandTotalScaled, preview.taxableTotalScaled, selectedParty])
+
   const submitWithIntent = async (
     data: InvoiceBuilderFormOutput,
     intent: 'DRAFT' | 'POSTED' | 'POST_PRINT',
@@ -459,6 +683,14 @@ export function InvoiceBuilderPage({
         party_ledger_id: Number(data.party_ledger_id),
         place_of_supply: data.place_of_supply,
         is_rcm: data.supply_type === 'REGULAR' ? data.is_rcm : false,
+        is_itc_eligible:
+          data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
+            ? data.is_itc_eligible
+            : true,
+        tds_section_id:
+          data.invoice_type === 'PURCHASE' && data.tds_section_id
+            ? Number(data.tds_section_id)
+            : null,
         enable_round_off: data.enable_round_off,
         original_invoice_id: data.original_invoice_id
           ? Number(data.original_invoice_id)
@@ -621,36 +853,49 @@ export function InvoiceBuilderPage({
                   ? 'Supplier / Vendor Ledger'
                   : 'Customer / Buyer Ledger'}
               </label>
-              <select
-                id="inv-party-select"
-                aria-invalid={errors.party_ledger_id ? true : undefined}
-                value={watchedPartyId}
-                onChange={(e) => handlePartyChange(e.target.value)}
-                className={cn(
-                  'h-[var(--control-h)] w-full rounded-sm border bg-surface px-3 text-[14px] text-primary-text',
-                  errors.party_ledger_id ? 'border-danger' : 'border-border-input',
-                )}
-              >
-                <option value="">Select Party Ledger...</option>
-                {recommendedParties.length > 0 ? (
-                  <optgroup label="Recommended Parties">
-                    {recommendedParties.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.code} · {l.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
-                {otherParties.length > 0 ? (
-                  <optgroup label="All Other Ledgers">
-                    {otherParties.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.code} · {l.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  id="inv-party-select"
+                  aria-invalid={errors.party_ledger_id ? true : undefined}
+                  value={watchedPartyId}
+                  onChange={(e) => handlePartyChange(e.target.value)}
+                  className={cn(
+                    'h-[var(--control-h)] min-w-0 flex-1 rounded-sm border bg-surface px-3 text-[14px] text-primary-text',
+                    errors.party_ledger_id ? 'border-danger' : 'border-border-input',
+                  )}
+                >
+                  <option value="">Select Party Ledger...</option>
+                  {recommendedParties.length > 0 ? (
+                    <optgroup label="Recommended Parties">
+                      {recommendedParties.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.code} · {l.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  {otherParties.length > 0 ? (
+                    <optgroup label="All Other Ledgers">
+                      {otherParties.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.code} · {l.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                </select>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={() => setCreatePartyOpen(true)}
+                  leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
+                  shortcut="Alt+C"
+                  className="shrink-0 px-3 text-[13px]"
+                >
+                  New Party
+                </Button>
+              </div>
               {errors.party_ledger_id ? (
                 <p className="text-[12px] font-medium text-danger">
                   {errors.party_ledger_id.message}
@@ -782,6 +1027,38 @@ export function InvoiceBuilderPage({
               </div>
             ) : null}
 
+            {watchedType === 'PURCHASE' ? (
+              <div className="md:col-span-4 flex flex-col gap-1.5">
+                <label
+                  htmlFor="inv-tds-section"
+                  className="text-[13px] font-medium text-primary-text"
+                >
+                  TDS Section (u/s 194 · Excl. GST)
+                </label>
+                <select
+                  id="inv-tds-section"
+                  {...register('tds_section_id')}
+                  className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text"
+                >
+                  <option value="">No TDS Applicable</option>
+                  {tdsSections.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      {sec.section_code} · {sec.description} ({Number(sec.rate_company_other).toFixed(1)}%)
+                    </option>
+                  ))}
+                </select>
+                {selectedParty ? (
+                  <p className="text-[11.5px] text-muted-text">
+                    PAN:{' '}
+                    <span className="code-mono">
+                      {selectedParty.party_pan ?? 'PANNOTAVBL (Sec 206AA 20%)'}
+                    </span>{' '}
+                    · {selectedParty.deductee_type === 'INDIVIDUAL_HUF' ? 'Ind/HUF' : 'Co/Other'}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="md:col-span-3 flex flex-wrap items-end gap-4 pb-2">
               <label className="inline-flex items-center gap-2 text-[13px] font-medium text-primary-text cursor-pointer">
                 <input
@@ -791,6 +1068,17 @@ export function InvoiceBuilderPage({
                 />
                 <span>Nearest-Rupee Round Off</span>
               </label>
+
+              {isBuySideDoc ? (
+                <label className="inline-flex items-center gap-2 text-[13px] font-medium text-primary-text cursor-pointer">
+                  <input
+                    type="checkbox"
+                    {...register('is_itc_eligible')}
+                    className="h-4 w-4 rounded-sm border border-border-input accent-[var(--accent-primary)]"
+                  />
+                  <span>Header ITC Eligible (Sec 17(5))</span>
+                </label>
+              ) : null}
 
               {showRcmToggle ? (
                 <label className="inline-flex items-center gap-2 text-[13px] font-medium text-primary-text cursor-pointer">
@@ -1179,6 +1467,35 @@ export function InvoiceBuilderPage({
                   {formatCurrency(preview.grandTotalScaled)}
                 </span>
               </div>
+
+              {tdsSummary.active ? (
+                <div className="col-span-2 mt-1 space-y-1.5 rounded-sm border border-border-subtle bg-muted px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12.5px] font-medium text-muted-text">
+                        TDS u/s {selectedTdsSection?.section_code} ({tdsSummary.rateLabel})
+                      </span>
+                      <Badge
+                        variant={tdsSummary.sec206aa ? 'warning' : 'accent'}
+                        icon={false}
+                      >
+                        {tdsSummary.triggerLabel}
+                      </Badge>
+                    </div>
+                    <span className="code-mono font-semibold text-warning">
+                      −{formatCurrency(tdsSummary.tdsScaled)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-border-subtle pt-1.5">
+                    <span className="text-[13px] font-semibold text-primary-text">
+                      Net Vendor Payable (Post-TDS)
+                    </span>
+                    <span className="num-tabular text-[15px] font-bold text-primary-text">
+                      {formatCurrency(tdsSummary.netPayableScaled)}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-border-subtle pt-3">
@@ -1217,6 +1534,14 @@ export function InvoiceBuilderPage({
           </Card>
         </div>
       </form>
+
+      <CreateLedgerDrawer
+        open={createPartyOpen}
+        onClose={() => setCreatePartyOpen(false)}
+        preset={isSalesSide ? 'CUSTOMER' : 'VENDOR'}
+        onCreated={handlePartyCreated}
+        onNotify={onNotify}
+      />
     </div>
   )
 }

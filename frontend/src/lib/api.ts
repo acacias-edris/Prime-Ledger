@@ -9,6 +9,7 @@ export type ApiVoucherType =
   | 'PURCHASE'
   | 'CREDIT_NOTE'
   | 'DEBIT_NOTE'
+  | 'TAX_SETOFF'
 export type ApiVoucherStatus = 'DRAFT' | 'POSTED' | 'CANCELLED'
 
 export interface FiscalYearDTO {
@@ -62,6 +63,9 @@ export interface LedgerDTO {
   closing_dr_cr: DrCr
   party_gstin: string | null
   party_state_code: string | null
+  party_pan?: string | null
+  deductee_type?: 'INDIVIDUAL_HUF' | 'COMPANY_OTHER'
+  default_tds_section_id?: number | null
   credit_days: number
   is_system_ledger: boolean
   is_active: boolean
@@ -75,6 +79,9 @@ export interface LedgerCreatePayload {
   opening_dr_cr: DrCr
   party_gstin?: string | null
   party_state_code?: string | null
+  party_pan?: string | null
+  deductee_type?: 'INDIVIDUAL_HUF' | 'COMPANY_OTHER'
+  default_tds_section_id?: number | null
   credit_days?: number
 }
 

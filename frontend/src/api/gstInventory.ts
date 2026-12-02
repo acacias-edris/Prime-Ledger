@@ -247,6 +247,10 @@ export interface InvoiceListItemDTO {
   place_of_supply: string
   is_inter_state: boolean
   is_rcm: boolean
+  is_itc_eligible?: boolean
+  irn?: string | null
+  tds_section_id?: number | null
+  tds_amount?: string
   taxable_total: string
   tax_total: string
   round_off: string
@@ -311,6 +315,15 @@ export interface InvoiceDetailDTO {
   place_of_supply: string
   is_inter_state: boolean
   is_rcm: boolean
+  is_itc_eligible?: boolean
+  irn?: string | null
+  ack_no?: string | null
+  ack_date?: string | null
+  signed_qr_code?: string | null
+  tds_section_id?: number | null
+  tds_section_code?: string | null
+  tds_amount?: string
+  net_payable_amount?: string
   original_invoice_id: number | null
   supplier_invoice_no: string | null
   supplier_invoice_date: string | null
@@ -360,6 +373,8 @@ export interface InvoiceCreatePayload {
   party_ledger_id: number
   place_of_supply?: string | null
   is_rcm: boolean
+  is_itc_eligible?: boolean
+  tds_section_id?: number | null
   enable_round_off: boolean
   original_invoice_id?: number | null
   supplier_invoice_no?: string | null
