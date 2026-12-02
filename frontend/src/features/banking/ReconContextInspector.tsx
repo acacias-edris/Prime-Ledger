@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useFieldArray, useForm, useWatch } from 'react-hook-form'
+import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import {
@@ -44,6 +44,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 
 export type InspectorTabId = 'suggested' | 'split' | 'quick_add'
 
@@ -697,21 +698,22 @@ function QuickAddVoucherForm({
         >
           Offset Ledger ({isDeposit ? 'Credit' : 'Debit'})
         </label>
-        <select
-          id="qa-primary-ledger"
-          {...register('primary_ledger_id')}
-          className={cn(
-            'h-[var(--control-h)] w-full rounded-sm border bg-surface px-3 text-[13.5px] text-primary-text',
-            errors.primary_ledger_id ? 'border-danger' : 'border-border-input',
+        <Controller
+          control={control}
+          name="primary_ledger_id"
+          render={({ field }) => (
+            <LedgerCombobox
+              id="qa-primary-ledger"
+              ariaLabel={`Offset Ledger (${isDeposit ? 'Credit' : 'Debit'})`}
+              ledgers={offsetLedgers}
+              valueField="id"
+              value={field.value ? Number(field.value) : null}
+              error={errors.primary_ledger_id?.message}
+              placeholder="Search offset ledger..."
+              onChange={(nextVal) => field.onChange(nextVal ? String(nextVal) : '')}
+            />
           )}
-        >
-          <option value="">Select ledger account...</option>
-          {offsetLedgers.map((l) => (
-            <option key={l.id} value={String(l.id)}>
-              {l.code} · {l.name} ({l.group_name})
-            </option>
-          ))}
-        </select>
+        />
         {errors.primary_ledger_id ? (
           <p role="alert" className="text-[12px] font-medium text-danger">
             {errors.primary_ledger_id.message}
@@ -768,18 +770,23 @@ function QuickAddVoucherForm({
               >
                 Fee / Charges Ledger
               </label>
-              <select
-                id="qa-fee-ledger"
-                {...register('fee_ledger_id')}
-                className="h-9 w-full rounded-sm border border-border-input bg-surface px-2.5 text-[13px] text-primary-text"
-              >
-                <option value="">Select fee ledger...</option>
-                {offsetLedgers.map((l) => (
-                  <option key={l.id} value={String(l.id)}>
-                    {l.code} · {l.name}
-                  </option>
-                ))}
-              </select>
+              <Controller
+                control={control}
+                name="fee_ledger_id"
+                render={({ field }) => (
+                  <LedgerCombobox
+                    id="qa-fee-ledger"
+                    ariaLabel="Fee / Charges Ledger"
+                    ledgers={offsetLedgers}
+                    valueField="id"
+                    value={field.value ? Number(field.value) : null}
+                    compact
+                    error={errors.fee_ledger_id?.message}
+                    placeholder="Search fee ledger..."
+                    onChange={(nextVal) => field.onChange(nextVal ? String(nextVal) : '')}
+                  />
+                )}
+              />
               {errors.fee_ledger_id ? (
                 <p role="alert" className="text-[11.5px] font-medium text-danger">
                   {errors.fee_ledger_id.message}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useFieldArray, useForm, useWatch } from 'react-hook-form'
+import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { AlertCircle, CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react'
@@ -23,6 +23,7 @@ import { Button } from '../../components/ui/Button'
 import { Drawer } from '../../components/ui/Drawer'
 import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 import { CreateLedgerDrawer } from '../accounting/CreateLedgerDrawer'
 
 export const QUICK_VOUCHER_FORM_ID = 'ledgerprime-quick-voucher-form'
@@ -98,6 +99,8 @@ export function QuickVoucherDrawer({
   const createVoucher = useCreateVoucher()
   const [serverError, setServerError] = useState<string | null>(null)
   const [createLedgerOpen, setCreateLedgerOpen] = useState(false)
+  const [createLedgerInitialName, setCreateLedgerInitialName] = useState('')
+  const [createLedgerTargetLine, setCreateLedgerTargetLine] = useState<number | null>(null)
   const [recentlyCreatedLedgers, setRecentlyCreatedLedgers] = useState<LedgerDTO[]>([])
 
   const ledgers = useMemo(() => {
@@ -215,6 +218,8 @@ export function QuickVoucherDrawer({
         if (topGlobalOverlay) return
         event.preventDefault()
         event.stopPropagation()
+        setCreateLedgerInitialName('')
+        setCreateLedgerTargetLine(null)
         setCreateLedgerOpen(true)
       }
     }
@@ -417,7 +422,11 @@ export function QuickVoucherDrawer({
                 type="button"
                 variant="ghost"
                 size="md"
-                onClick={() => setCreateLedgerOpen(true)}
+                onClick={() => {
+                  setCreateLedgerInitialName('')
+                  setCreateLedgerTargetLine(null)
+                  setCreateLedgerOpen(true)
+                }}
                 leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
                 shortcut="Alt+C"
                 className="px-2.5 text-[13px] text-accent hover:bg-muted"
@@ -457,25 +466,33 @@ export function QuickVoucherDrawer({
                     >
                       Ledger Account #{index + 1}
                     </label>
-                    <select
-                      id={`line-account-${index}`}
-                      disabled={ledgersQuery.isLoading}
-                      aria-invalid={lineErr?.accountCode ? true : undefined}
-                      {...register(`lines.${index}.accountCode`)}
-                      className={cn(
-                        'h-[var(--control-h)] w-full rounded-sm border bg-surface px-2.5 text-[13px] text-primary-text',
-                        lineErr?.accountCode ? 'border-danger' : 'border-border-input',
+                    <Controller
+                      control={control}
+                      name={`lines.${index}.accountCode`}
+                      render={({ field: lineField }) => (
+                        <LedgerCombobox
+                          id={`line-account-${index}`}
+                          ariaLabel={`Ledger Account #${index + 1}`}
+                          ledgers={ledgers}
+                          valueField="code"
+                          value={lineField.value || null}
+                          disabled={ledgersQuery.isLoading}
+                          error={lineErr?.accountCode?.message}
+                          placeholder={
+                            ledgersQuery.isLoading ? 'Loading ledgers...' : 'Search ledger...'
+                          }
+                          onChange={(nextVal) =>
+                            lineField.onChange(nextVal ? String(nextVal) : '')
+                          }
+                          onCreateNew={(typed) => {
+                            setCreateLedgerInitialName(typed)
+                            setCreateLedgerTargetLine(index)
+                            setCreateLedgerOpen(true)
+                          }}
+                          createNewLabel="New Ledger"
+                        />
                       )}
-                    >
-                      <option value="">
-                        {ledgersQuery.isLoading ? 'Loading ledgers...' : 'Select ledger...'}
-                      </option>
-                      {ledgers.map((ledger) => (
-                        <option key={ledger.id} value={ledger.code}>
-                          {ledger.code} · {ledger.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                     {lineErr?.accountCode ? (
                       <p className="mt-1 text-[11px] text-danger">
                         {lineErr.accountCode.message}
@@ -561,13 +578,24 @@ export function QuickVoucherDrawer({
 
       <CreateLedgerDrawer
         open={createLedgerOpen}
-        onClose={() => setCreateLedgerOpen(false)}
+        onClose={() => {
+          setCreateLedgerOpen(false)
+          setCreateLedgerTargetLine(null)
+          setCreateLedgerInitialName('')
+        }}
         preset="ALL"
+        initialName={createLedgerInitialName}
         zIndexClassName="z-[var(--z-modal)]"
         onCreated={(ledger) => {
           setRecentlyCreatedLedgers((prev) =>
             prev.some((l) => l.id === ledger.id) ? prev : [...prev, ledger],
           )
+          if (createLedgerTargetLine !== null) {
+            setValue(`lines.${createLedgerTargetLine}.accountCode`, ledger.code, {
+              shouldValidate: true,
+            })
+            return
+          }
           const emptyIdx = watchedLines.findIndex((ln) => !ln?.accountCode)
           if (emptyIdx >= 0) {
             setValue(`lines.${emptyIdx}.accountCode`, ledger.code, { shouldValidate: true })

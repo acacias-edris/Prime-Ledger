@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import {
@@ -52,6 +52,7 @@ import {
 } from '../../components/ui/DataTable'
 import { Drawer } from '../../components/ui/Drawer'
 import { Input } from '../../components/ui/Input'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 
 type InventoryTab = 'summary' | 'items' | 'godowns' | 'lots-ledger'
 
@@ -146,6 +147,7 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
 
   const {
     register: registerItem,
+    control: itemControl,
     handleSubmit: handleSubmitItem,
     reset: resetItem,
     formState: { errors: itemErrors },
@@ -1321,18 +1323,31 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
                 ] as const
               ).map(([field, label]) => (
                 <div key={field} className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-muted-text">{label}</label>
-                  <select
-                    {...registerItem(field)}
-                    className="h-9 w-full rounded-sm border border-border-input bg-surface px-2.5 text-[12.5px] text-primary-text"
+                  <label
+                    htmlFor={`item-gl-${field}`}
+                    className="text-[12px] font-medium text-muted-text"
                   >
-                    <option value="">Use System Default</option>
-                    {ledgers.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.code} · {l.name}
-                      </option>
-                    ))}
-                  </select>
+                    {label}
+                  </label>
+                  <Controller
+                    control={itemControl}
+                    name={field}
+                    render={({ field: glField }) => (
+                      <LedgerCombobox
+                        id={`item-gl-${field}`}
+                        ariaLabel={label}
+                        ledgers={ledgers}
+                        valueField="id"
+                        value={glField.value ? Number(glField.value) : null}
+                        compact
+                        allowClear
+                        placeholder="Use System Default"
+                        onChange={(nextVal) =>
+                          glField.onChange(nextVal ? String(nextVal) : '')
+                        }
+                      />
+                    )}
+                  />
                 </div>
               ))}
             </div>

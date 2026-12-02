@@ -16,6 +16,7 @@ import {
   type DataTableColumnDef,
   type LedgerColumnMeta,
 } from '../../components/ui/DataTable'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 
 export interface LedgerStatementViewProps {
   selectedLedgerId: number | null
@@ -245,20 +246,20 @@ export function LedgerStatementView({
       <Card padding="none">
         <CardHeader className="print:hidden">
           <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              aria-label="Select ledger account"
-              value={effectiveLedgerId ?? ''}
-              onChange={(e) => {
-                if (e.target.value) onSelectLedger(Number(e.target.value))
+            <LedgerCombobox
+              ariaLabel="Select ledger account"
+              ledgers={ledgers}
+              valueField="id"
+              value={effectiveLedgerId ?? null}
+              compact
+              placeholder="Search ledger account..."
+              onChange={(nextVal) => {
+                if (nextVal !== null) {
+                  onSelectLedger(Number(nextVal))
+                }
               }}
-              className="h-9 min-w-[260px] rounded-sm border border-border-input bg-surface px-2.5 text-[13px] font-medium text-primary-text"
-            >
-              {ledgers.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.code} · {l.name}
-                </option>
-              ))}
-            </select>
+              className="min-w-[280px] sm:w-[320px]"
+            />
 
             <input
               type="date"

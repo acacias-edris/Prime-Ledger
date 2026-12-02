@@ -47,6 +47,7 @@ import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 
 export const INVOICE_BUILDER_FORM_ID = 'ledgerprime-invoice-builder-form'
 
@@ -150,6 +151,7 @@ export function InvoiceBuilderPage({
   const postedInvoicesQuery = useInvoices({ status: 'POSTED' })
   const [selectedOriginalId, setSelectedOriginalId] = useState<number | null>(initialOriginalId)
   const [createPartyOpen, setCreatePartyOpen] = useState(false)
+  const [createPartyInitialName, setCreatePartyInitialName] = useState('')
   const [recentlyCreatedParty, setRecentlyCreatedParty] = useState<LedgerDTO | null>(null)
   const origDetailQuery = useInvoiceDetail(selectedOriginalId)
   const createInvoice = useCreateInvoice()
@@ -391,6 +393,7 @@ export function InvoiceBuilderPage({
           return
         }
         event.preventDefault()
+        setCreatePartyInitialName('')
         setCreatePartyOpen(true)
       }
     }
@@ -510,15 +513,28 @@ export function InvoiceBuilderPage({
     return []
   }, [postedInvoicesQuery.data, watchedType])
 
-  const { recommendedParties, otherParties } = useMemo(() => {
-    const targetGroup =
+  const partyLedgers = useMemo(() => {
+    const primaryGroup =
       watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
         ? 'Sundry Creditors'
         : 'Sundry Debtors'
-    const rec = ledgers.filter((l) => l.group_name === targetGroup)
-    const rest = ledgers.filter((l) => l.group_name !== targetGroup)
-    return { recommendedParties: rec, otherParties: rest }
-  }, [ledgers, watchedType])
+    const allowedPartyGroups = new Set([
+      'Sundry Debtors',
+      'Sundry Creditors',
+      'Cash-in-Hand',
+      'Bank Accounts',
+      'Bank OD A/c',
+    ])
+    const primary = ledgers.filter((l) => l.group_name === primaryGroup)
+    const secondary = ledgers.filter(
+      (l) => l.group_name !== primaryGroup && allowedPartyGroups.has(l.group_name),
+    )
+    const combined = [...primary, ...secondary]
+    if (selectedParty && !combined.some((l) => l.id === selectedParty.id)) {
+      return [selectedParty, ...combined]
+    }
+    return combined
+  }, [ledgers, watchedType, selectedParty])
 
   // Real-time BigInt preview math matching backend gst_calculator.py
   const preview = useMemo(() => {
@@ -854,41 +870,40 @@ export function InvoiceBuilderPage({
                   : 'Customer / Buyer Ledger'}
               </label>
               <div className="flex items-center gap-2">
-                <select
+                <LedgerCombobox
                   id="inv-party-select"
-                  aria-invalid={errors.party_ledger_id ? true : undefined}
-                  value={watchedPartyId}
-                  onChange={(e) => handlePartyChange(e.target.value)}
-                  className={cn(
-                    'h-[var(--control-h)] min-w-0 flex-1 rounded-sm border bg-surface px-3 text-[14px] text-primary-text',
-                    errors.party_ledger_id ? 'border-danger' : 'border-border-input',
-                  )}
-                >
-                  <option value="">Select Party Ledger...</option>
-                  {recommendedParties.length > 0 ? (
-                    <optgroup label="Recommended Parties">
-                      {recommendedParties.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.code} · {l.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null}
-                  {otherParties.length > 0 ? (
-                    <optgroup label="All Other Ledgers">
-                      {otherParties.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.code} · {l.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null}
-                </select>
+                  ariaLabel={
+                    watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
+                      ? 'Supplier / Vendor Ledger'
+                      : 'Customer / Buyer Ledger'
+                  }
+                  ledgers={partyLedgers}
+                  valueField="id"
+                  value={watchedPartyId ? Number(watchedPartyId) : null}
+                  error={errors.party_ledger_id?.message}
+                  placeholder={
+                    isSalesSide
+                      ? 'Search customer by name, code, or GSTIN...'
+                      : 'Search supplier by name, code, or GSTIN...'
+                  }
+                  onChange={(nextVal) =>
+                    handlePartyChange(nextVal ? String(nextVal) : '')
+                  }
+                  onCreateNew={(typed) => {
+                    setCreatePartyInitialName(typed)
+                    setCreatePartyOpen(true)
+                  }}
+                  createNewLabel={isSalesSide ? 'New Customer' : 'New Vendor'}
+                  className="min-w-0 flex-1"
+                />
                 <Button
                   type="button"
                   variant="secondary"
                   size="md"
-                  onClick={() => setCreatePartyOpen(true)}
+                  onClick={() => {
+                    setCreatePartyInitialName('')
+                    setCreatePartyOpen(true)
+                  }}
                   leftIcon={<Plus className="h-3.5 w-3.5" strokeWidth={2} />}
                   shortcut="Alt+C"
                   className="shrink-0 px-3 text-[13px]"
@@ -1537,8 +1552,12 @@ export function InvoiceBuilderPage({
 
       <CreateLedgerDrawer
         open={createPartyOpen}
-        onClose={() => setCreatePartyOpen(false)}
+        onClose={() => {
+          setCreatePartyOpen(false)
+          setCreatePartyInitialName('')
+        }}
         preset={isSalesSide ? 'CUSTOMER' : 'VENDOR'}
+        initialName={createPartyInitialName}
         onCreated={handlePartyCreated}
         onNotify={onNotify}
       />
