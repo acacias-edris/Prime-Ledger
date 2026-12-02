@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Construction } from 'lucide-react'
-import type { VoucherDTO } from './lib/api'
+import type { AuditEntityType, VoucherDTO } from './lib/api'
 import { WORKSPACE_NAV_META, type VoucherType } from './lib/dummyData'
-import type { InvoiceDetailDTO, InvoiceType } from './api/gstInventory'
+import type { InvoiceDetailDTO, InvoiceListItemDTO, InvoiceType } from './api/gstInventory'
 import { useCompanyContext, useDayBook, useLedgers } from './hooks/useAccounting'
 import { useKeymap } from './hooks/useKeymap'
 import { useTheme } from './hooks/useTheme'
@@ -12,6 +12,8 @@ import { Card } from './components/ui/Card'
 import { CommandPalette } from './components/ui/CommandPalette'
 import { EmptyState } from './components/ui/EmptyState'
 import { ShortcutSheetModal } from './components/ui/ShortcutSheetModal'
+import { AuditTrailView } from './features/audit/AuditTrailView'
+import { EditLogDrawer } from './features/audit/EditLogDrawer'
 import { FinancialCommandPage } from './features/dashboard/FinancialCommandPage'
 import {
   QUICK_VOUCHER_FORM_ID,
@@ -39,6 +41,7 @@ interface ParsedRoute {
   nav: string
   invoiceType: InvoiceType
   originalInvoiceId: number | null
+  editInvoiceId: number | null
   printInvoiceId: number | null
   bankingViewMode: 'recon' | 'brs'
   bankingUploadOpen: boolean
@@ -61,6 +64,21 @@ function parseLocationRoute(): ParsedRoute {
       nav: validType === 'PURCHASE' ? 'new-purchase' : 'new-sale',
       invoiceType: validType,
       originalInvoiceId: Number.isFinite(origNum) && origNum > 0 ? origNum : null,
+      editInvoiceId: null,
+      printInvoiceId: null,
+      bankingViewMode: 'recon',
+      bankingUploadOpen: false,
+      taxTab: 'gstr1',
+    }
+  }
+
+  const editMatch = path.match(/^\/invoices\/(\d+)\/edit$/)
+  if (editMatch) {
+    return {
+      nav: 'edit-invoice',
+      invoiceType: 'SALES',
+      originalInvoiceId: null,
+      editInvoiceId: Number.parseInt(editMatch[1], 10),
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
@@ -74,6 +92,7 @@ function parseLocationRoute(): ParsedRoute {
       nav: 'invoice-print',
       invoiceType: 'SALES',
       originalInvoiceId: null,
+      editInvoiceId: null,
       printInvoiceId: Number.parseInt(printMatch[1], 10),
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
@@ -86,6 +105,7 @@ function parseLocationRoute(): ParsedRoute {
       nav: 'invoices',
       invoiceType: 'SALES',
       originalInvoiceId: null,
+      editInvoiceId: null,
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
@@ -97,6 +117,7 @@ function parseLocationRoute(): ParsedRoute {
       nav: 'inventory',
       invoiceType: 'SALES',
       originalInvoiceId: null,
+      editInvoiceId: null,
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
@@ -108,6 +129,7 @@ function parseLocationRoute(): ParsedRoute {
       nav: 'banking',
       invoiceType: 'SALES',
       originalInvoiceId: null,
+      editInvoiceId: null,
       printInvoiceId: null,
       bankingViewMode: path === '/banking/brs' ? 'brs' : 'recon',
       bankingUploadOpen: params.get('upload') === '1',
@@ -121,6 +143,7 @@ function parseLocationRoute(): ParsedRoute {
       nav: 'tax',
       invoiceType: 'SALES',
       originalInvoiceId: null,
+      editInvoiceId: null,
       printInvoiceId: null,
       bankingViewMode: 'recon',
       bankingUploadOpen: false,
@@ -134,11 +157,13 @@ function parseLocationRoute(): ParsedRoute {
     '/trial-balance': 'trial-balance',
     '/profit-loss': 'profit-loss',
     '/balance-sheet': 'balance-sheet',
+    '/audit-trail': 'audit-trail',
   }
   return {
     nav: simpleMap[path] ?? 'dashboard',
     invoiceType: 'SALES',
     originalInvoiceId: null,
+    editInvoiceId: null,
     printInvoiceId: null,
     bankingViewMode: 'recon',
     bankingUploadOpen: false,
@@ -156,6 +181,9 @@ export default function App() {
   )
   const [originalInvoiceId, setOriginalInvoiceId] = useState<number | null>(
     initialRoute.originalInvoiceId,
+  )
+  const [editingInvoiceId, setEditingInvoiceId] = useState<number | null>(
+    initialRoute.editInvoiceId,
   )
   const [printInvoiceId, setPrintInvoiceId] = useState<number | null>(
     initialRoute.printInvoiceId,
@@ -176,9 +204,17 @@ export default function App() {
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerVoucherType, setDrawerVoucherType] = useState<VoucherType>('JOURNAL')
+  const [editingVoucher, setEditingVoucher] = useState<VoucherDTO | null>(null)
 
   const [selectedVoucherId, setSelectedVoucherId] = useState<number | null>(null)
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null)
+  const [selectedInvoiceRef, setSelectedInvoiceRef] = useState<string | null>(null)
   const [selectedLedgerId, setSelectedLedgerId] = useState<number | null>(null)
+  const [editLogTarget, setEditLogTarget] = useState<{
+    entityType: AuditEntityType
+    entityId: number
+    entityRef?: string
+  } | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const companyQuery = useCompanyContext()
@@ -200,6 +236,7 @@ export default function App() {
       setActiveNav(parsed.nav)
       setInvoiceBuilderType(parsed.invoiceType)
       setOriginalInvoiceId(parsed.originalInvoiceId)
+      setEditingInvoiceId(parsed.editInvoiceId)
       setPrintInvoiceId(parsed.printInvoiceId)
       setBankingViewMode(parsed.bankingViewMode)
       setBankingUploadOpen(parsed.bankingUploadOpen)
@@ -218,10 +255,12 @@ export default function App() {
   const navigateToNewInvoice = useCallback(
     (type: InvoiceType, origId?: number) => {
       setDrawerOpen(false)
+      setEditingVoucher(null)
       setPaletteOpen(false)
       setShortcutSheetOpen(false)
       setMobileNavOpen(false)
       setDraftPurchasePrefill(null)
+      setEditingInvoiceId(null)
       setInvoiceBuilderType(type)
       setOriginalInvoiceId(origId ?? null)
       setActiveNav(type === 'PURCHASE' ? 'new-purchase' : 'new-sale')
@@ -232,13 +271,31 @@ export default function App() {
     [pushPath],
   )
 
+  const navigateToEditInvoice = useCallback(
+    (invoiceId: number) => {
+      setDrawerOpen(false)
+      setEditingVoucher(null)
+      setPaletteOpen(false)
+      setShortcutSheetOpen(false)
+      setMobileNavOpen(false)
+      setDraftPurchasePrefill(null)
+      setOriginalInvoiceId(null)
+      setEditingInvoiceId(invoiceId)
+      setActiveNav('edit-invoice')
+      pushPath(`/invoices/${invoiceId}/edit`)
+    },
+    [pushPath],
+  )
+
   const handleDraftPurchaseFrom2b = useCallback(
     (prefill: DraftPurchasePayloadDTO) => {
       setDrawerOpen(false)
+      setEditingVoucher(null)
       setPaletteOpen(false)
       setShortcutSheetOpen(false)
       setMobileNavOpen(false)
       setDraftPurchasePrefill(prefill)
+      setEditingInvoiceId(null)
       setOriginalInvoiceId(null)
       setInvoiceBuilderType('PURCHASE')
       setActiveNav('new-purchase')
@@ -310,6 +367,7 @@ export default function App() {
         'trial-balance': '/trial-balance',
         'profit-loss': '/profit-loss',
         'balance-sheet': '/balance-sheet',
+        'audit-trail': '/audit-trail',
       }
       if (pathMap[navId]) {
         pushPath(pathMap[navId])
@@ -328,6 +386,7 @@ export default function App() {
         navigateToNewInvoice('PURCHASE')
         return
       }
+      setEditingVoucher(null)
       setPaletteOpen(false)
       setShortcutSheetOpen(false)
       setMobileNavOpen(false)
@@ -335,6 +394,48 @@ export default function App() {
       setDrawerOpen(true)
     },
     [navigateToNewInvoice],
+  )
+
+  const handleEditVoucher = useCallback(
+    (voucher: VoucherDTO) => {
+      if (voucher.invoice_id) {
+        navigateToEditInvoice(voucher.invoice_id)
+        return
+      }
+      const mappedType: VoucherType =
+        voucher.voucher_type === 'CONTRA' ||
+        voucher.voucher_type === 'PAYMENT' ||
+        voucher.voucher_type === 'RECEIPT' ||
+        voucher.voucher_type === 'JOURNAL'
+          ? voucher.voucher_type
+          : 'JOURNAL'
+      setPaletteOpen(false)
+      setShortcutSheetOpen(false)
+      setMobileNavOpen(false)
+      setEditingVoucher(voucher)
+      setDrawerVoucherType(mappedType)
+      setDrawerOpen(true)
+    },
+    [navigateToEditInvoice],
+  )
+
+  const handleOpenVoucherEditLog = useCallback((voucher: VoucherDTO) => {
+    setEditLogTarget({
+      entityType: 'VOUCHER',
+      entityId: voucher.id,
+      entityRef: voucher.voucher_number,
+    })
+  }, [])
+
+  const handleOpenInvoiceEditLog = useCallback(
+    (inv: InvoiceListItemDTO | InvoiceDetailDTO) => {
+      setEditLogTarget({
+        entityType: 'INVOICE',
+        entityId: inv.id,
+        entityRef: inv.invoice_number,
+      })
+    },
+    [],
   )
 
   const handleTogglePalette = useCallback(() => {
@@ -354,25 +455,104 @@ export default function App() {
       setShortcutSheetOpen(false)
     } else if (paletteOpen) {
       setPaletteOpen(false)
+    } else if (editLogTarget) {
+      setEditLogTarget(null)
     } else if (drawerOpen) {
       setDrawerOpen(false)
+      setEditingVoucher(null)
     } else if (mobileNavOpen) {
       setMobileNavOpen(false)
     } else if (bankingUploadOpen) {
       setBankingUploadOpen(false)
     } else if (selectedVoucherId !== null) {
       setSelectedVoucherId(null)
+    } else if (selectedInvoiceId !== null) {
+      setSelectedInvoiceId(null)
+      setSelectedInvoiceRef(null)
     }
   }, [
     shortcutSheetOpen,
     paletteOpen,
+    editLogTarget,
     drawerOpen,
     mobileNavOpen,
     bankingUploadOpen,
     selectedVoucherId,
+    selectedInvoiceId,
   ])
 
-  const isInvoiceBuilderActive = activeNav === 'new-sale' || activeNav === 'new-purchase'
+  const isInvoiceBuilderActive =
+    activeNav === 'new-sale' ||
+    activeNav === 'new-purchase' ||
+    activeNav === 'edit-invoice'
+
+  const handleOpenEditLogShortcut = useCallback(() => {
+    if (editLogTarget) {
+      setEditLogTarget(null)
+      return
+    }
+    if (activeNav === 'edit-invoice' && editingInvoiceId !== null) {
+      setEditLogTarget({
+        entityType: 'INVOICE',
+        entityId: editingInvoiceId,
+      })
+      return
+    }
+    if (drawerOpen && editingVoucher) {
+      setEditLogTarget({
+        entityType: 'VOUCHER',
+        entityId: editingVoucher.id,
+        entityRef: editingVoucher.voucher_number,
+      })
+      return
+    }
+    if (activeNav === 'invoice-print' && printInvoiceId !== null) {
+      setEditLogTarget({
+        entityType: 'INVOICE',
+        entityId: printInvoiceId,
+      })
+      return
+    }
+    if (activeNav === 'invoices' && selectedInvoiceId !== null) {
+      setEditLogTarget({
+        entityType: 'INVOICE',
+        entityId: selectedInvoiceId,
+        entityRef: selectedInvoiceRef ?? undefined,
+      })
+      return
+    }
+    if (selectedVoucherId !== null) {
+      const selectedVoucher = vouchers.find((v) => v.id === selectedVoucherId)
+      setEditLogTarget({
+        entityType: 'VOUCHER',
+        entityId: selectedVoucherId,
+        entityRef: selectedVoucher?.voucher_number,
+      })
+      return
+    }
+    if (selectedInvoiceId !== null) {
+      setEditLogTarget({
+        entityType: 'INVOICE',
+        entityId: selectedInvoiceId,
+        entityRef: selectedInvoiceRef ?? undefined,
+      })
+      return
+    }
+    handleSelectNav('audit-trail')
+    setToastMessage('Opened MCA Audit Trail — select any voucher or invoice row for Alt+Q diff log.')
+  }, [
+    activeNav,
+    drawerOpen,
+    editLogTarget,
+    editingInvoiceId,
+    editingVoucher,
+    handleSelectNav,
+    printInvoiceId,
+    selectedInvoiceId,
+    selectedInvoiceRef,
+    selectedVoucherId,
+    vouchers,
+  ])
 
   const handleSubmitActiveForm = useCallback(() => {
     if (drawerOpen) {
@@ -394,15 +574,21 @@ export default function App() {
   useKeymap({
     onOpenCommandPalette: handleTogglePalette,
     onOpenVoucher: handleOpenVoucher,
+    onOpenEditLog: handleOpenEditLogShortcut,
     onEscape: handleEscape,
     onSubmitActiveForm: handleSubmitActiveForm,
     onToggleShortcutSheet: handleToggleShortcutSheet,
     isFormSubmitEnabled: drawerOpen || isInvoiceBuilderActive || activeNav === 'banking',
   })
 
-  const handleVoucherPosted = useCallback((created: VoucherDTO) => {
-    setSelectedVoucherId(created.id)
-    setToastMessage(`Posted ${created.voucher_number} (${created.voucher_type})`)
+  const handleVoucherPosted = useCallback((saved: VoucherDTO) => {
+    setSelectedVoucherId(saved.id)
+    setToastMessage(
+      (saved.version_seq ?? 1) > 1
+        ? `Updated ${saved.voucher_number} (v${saved.version_seq})`
+        : `Posted ${saved.voucher_number} (${saved.voucher_type})`,
+    )
+    setEditingVoucher(null)
   }, [])
 
   const handleOpenLedgerStatement = useCallback(
@@ -414,17 +600,21 @@ export default function App() {
   )
 
   const handleInvoiceSaved = useCallback(
-    (created: InvoiceDetailDTO, openPrint: boolean) => {
+    (saved: InvoiceDetailDTO, openPrint: boolean) => {
+      const wasEditing = editingInvoiceId !== null
+      setEditingInvoiceId(null)
       setToastMessage(
-        `${created.status === 'POSTED' ? 'Posted' : 'Saved draft'} ${created.invoice_number} (${created.invoice_type})`,
+        wasEditing
+          ? `Saved audited edit to ${saved.invoice_number} (v${saved.version_seq ?? 1})`
+          : `${saved.status === 'POSTED' ? 'Posted' : 'Saved draft'} ${saved.invoice_number} (${saved.invoice_type})`,
       )
       if (openPrint) {
-        navigateToPrintInvoice(created.id)
+        navigateToPrintInvoice(saved.id)
       } else {
         handleSelectNav('invoices')
       }
     },
-    [handleSelectNav, navigateToPrintInvoice],
+    [editingInvoiceId, handleSelectNav, navigateToPrintInvoice],
   )
 
   const activeNavMeta = WORKSPACE_NAV_META.find((n) => n.id === activeNav)
@@ -437,6 +627,8 @@ export default function App() {
             selectedVoucherId={selectedVoucherId}
             onSelectVoucher={(v) => setSelectedVoucherId(v?.id ?? null)}
             onOpenVoucher={handleOpenVoucher}
+            onEditVoucher={handleEditVoucher}
+            onOpenEditLog={handleOpenVoucherEditLog}
             onOpenLedgerStatement={handleOpenLedgerStatement}
             onNavigateReport={handleSelectNav}
             onNotify={setToastMessage}
@@ -445,7 +637,14 @@ export default function App() {
       case 'invoices':
         return (
           <InvoiceListPage
+            selectedInvoiceId={selectedInvoiceId}
+            onSelectInvoice={(inv) => {
+              setSelectedInvoiceId(inv?.id ?? null)
+              setSelectedInvoiceRef(inv?.invoice_number ?? null)
+            }}
             onNewInvoice={navigateToNewInvoice}
+            onEditInvoice={navigateToEditInvoice}
+            onOpenEditLog={handleOpenInvoiceEditLog}
             onPrintInvoice={navigateToPrintInvoice}
             onNotify={setToastMessage}
           />
@@ -462,6 +661,20 @@ export default function App() {
             onNotify={setToastMessage}
           />
         )
+      case 'edit-invoice':
+        return (
+          <InvoiceBuilderPage
+            initialType="SALES"
+            editingInvoiceId={editingInvoiceId}
+            onBack={() => {
+              setEditingInvoiceId(null)
+              handleSelectNav('invoices')
+            }}
+            onSaved={handleInvoiceSaved}
+            onOpenEditLog={handleOpenInvoiceEditLog}
+            onNotify={setToastMessage}
+          />
+        )
       case 'invoice-print':
         return printInvoiceId ? (
           <TaxInvoicePrintView
@@ -470,7 +683,14 @@ export default function App() {
           />
         ) : (
           <InvoiceListPage
+            selectedInvoiceId={selectedInvoiceId}
+            onSelectInvoice={(inv) => {
+              setSelectedInvoiceId(inv?.id ?? null)
+              setSelectedInvoiceRef(inv?.invoice_number ?? null)
+            }}
             onNewInvoice={navigateToNewInvoice}
+            onEditInvoice={navigateToEditInvoice}
+            onOpenEditLog={handleOpenInvoiceEditLog}
             onPrintInvoice={navigateToPrintInvoice}
             onNotify={setToastMessage}
           />
@@ -500,8 +720,21 @@ export default function App() {
       case 'daybook':
         return (
           <DayBookView
+            selectedVoucherId={selectedVoucherId}
+            onSelectVoucher={(v) => setSelectedVoucherId(v?.id ?? null)}
             onOpenVoucher={handleOpenVoucher}
+            onEditVoucher={handleEditVoucher}
+            onOpenEditLog={handleOpenVoucherEditLog}
             onOpenLedgerStatement={handleOpenLedgerStatement}
+            onNotify={setToastMessage}
+          />
+        )
+      case 'audit-trail':
+        return (
+          <AuditTrailView
+            onOpenEditLog={(entityType, entityId, entityRef) =>
+              setEditLogTarget({ entityType, entityId, entityRef })
+            }
             onNotify={setToastMessage}
           />
         )
@@ -580,10 +813,24 @@ export default function App() {
       <QuickVoucherDrawer
         open={drawerOpen}
         voucherType={drawerVoucherType}
+        editingVoucher={editingVoucher}
         onChangeVoucherType={setDrawerVoucherType}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => {
+          setDrawerOpen(false)
+          setEditingVoucher(null)
+        }}
         onVoucherPosted={handleVoucherPosted}
+        onEditInInvoiceBuilder={navigateToEditInvoice}
+        onOpenEditLog={handleOpenVoucherEditLog}
         onNotify={setToastMessage}
+      />
+
+      <EditLogDrawer
+        open={editLogTarget !== null}
+        entityType={editLogTarget?.entityType ?? null}
+        entityId={editLogTarget?.entityId ?? null}
+        entityRef={editLogTarget?.entityRef ?? null}
+        onClose={() => setEditLogTarget(null)}
       />
 
       <CommandPalette

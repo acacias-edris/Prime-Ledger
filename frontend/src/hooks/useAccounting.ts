@@ -7,6 +7,7 @@ import {
   type LedgerCreatePayload,
   type LedgerDTO,
   type VoucherCreatePayload,
+  type VoucherUpdatePayload,
 } from '../lib/api'
 
 export const ACCOUNTING_KEYS = {
@@ -123,6 +124,7 @@ export function useCreateLedger() {
         prev ? (prev.some((l) => l.id === created.id) ? prev : [...prev, created]) : [created],
       )
       queryClient.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      queryClient.invalidateQueries({ queryKey: ['audit-logs'] })
     },
   })
 }
@@ -133,6 +135,26 @@ export function useCreateVoucher() {
     mutationFn: (payload: VoucherCreatePayload) => accountingApi.createVoucher(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      queryClient.invalidateQueries({ queryKey: ['audit-logs'] })
+    },
+  })
+}
+
+export function useUpdateVoucher() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      voucherId,
+      payload,
+    }: {
+      voucherId: number
+      payload: VoucherUpdatePayload
+    }) => accountingApi.updateVoucher(voucherId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      queryClient.invalidateQueries({ queryKey: ['gst-inventory'] })
+      queryClient.invalidateQueries({ queryKey: ['banking'] })
+      queryClient.invalidateQueries({ queryKey: ['audit-logs'] })
     },
   })
 }
@@ -155,6 +177,7 @@ export function useCancelVoucher() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      queryClient.invalidateQueries({ queryKey: ['audit-logs'] })
     },
   })
 }

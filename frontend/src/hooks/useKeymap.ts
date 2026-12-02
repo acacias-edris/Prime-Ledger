@@ -4,6 +4,7 @@ import type { VoucherType } from '../lib/dummyData'
 export interface UseKeymapOptions {
   onOpenCommandPalette: () => void
   onOpenVoucher: (voucherType: VoucherType) => void
+  onOpenEditLog?: () => void
   onEscape: () => void
   onSubmitActiveForm?: () => void
   onToggleShortcutSheet?: () => void
@@ -47,6 +48,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function useKeymap({
   onOpenCommandPalette,
   onOpenVoucher,
+  onOpenEditLog,
   onEscape,
   onSubmitActiveForm,
   onToggleShortcutSheet,
@@ -81,6 +83,15 @@ export function useKeymap({
         return
       }
 
+      // 3b. Alt+Q opens MCA Edit Log Drawer for active/selected document
+      if (event.altKey && !event.ctrlKey && !event.metaKey && (key.toLowerCase() === 'q' || code === 'KeyQ')) {
+        if (onOpenEditLog) {
+          event.preventDefault()
+          onOpenEditLog()
+        }
+        return
+      }
+
       // 4. Function keys F4–F9 (explicit F-key chord works everywhere; prevents F5 reload)
       if (!event.ctrlKey && !event.metaKey && !event.altKey && key in FUNCTION_KEY_MAP) {
         event.preventDefault()
@@ -112,6 +123,7 @@ export function useKeymap({
   }, [
     onOpenCommandPalette,
     onOpenVoucher,
+    onOpenEditLog,
     onEscape,
     onSubmitActiveForm,
     onToggleShortcutSheet,

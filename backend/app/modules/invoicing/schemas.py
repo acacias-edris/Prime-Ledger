@@ -87,6 +87,11 @@ class InvoiceUpdate(BaseModel):
     tds_section_id: int | None = Field(default=None, ge=1)
 
 
+class InvoiceEditRequest(InvoiceCreate):
+    expected_version_seq: int = Field(ge=1)
+    edit_reason: str | None = Field(default=None, max_length=255)
+
+
 class InvoiceCancelRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=255)
     force_irn_cancel: bool = False
@@ -122,6 +127,7 @@ class InvoiceListItem(BaseModel):
     grand_total: MoneyStr
     total_cogs: MoneyStr
     status: InvoiceStatus
+    version_seq: int = 1
     created_at: datetime
 
 
@@ -227,6 +233,7 @@ class InvoiceDetailRead(BaseModel):
     grand_total: MoneyStr
     total_cogs: MoneyStr
     status: InvoiceStatus
+    version_seq: int = 1
     narration: str
     cancelled_at: datetime | None
     cancellation_reason: str | None

@@ -1,3 +1,4 @@
+from app.models.audit import AuditActionType, AuditEntityType, AuditLog
 from app.models.banking import (
     BankAccount,
     BankStatementLine,
@@ -91,4 +92,7 @@ __all__ = [
     "TdsSection",
     "TdsThresholdBasis",
     "TdsDeduction",
+    "AuditLog",
+    "AuditEntityType",
+    "AuditActionType",
 ]

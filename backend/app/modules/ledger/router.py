@@ -18,12 +18,14 @@ from app.modules.ledger.schemas import (
     LedgerCreate,
     LedgerRead,
     LedgerStatementRead,
+    LedgerUpdate,
     ProfitLossReportRead,
     TrialBalanceReportRead,
     VoucherCancelRequest,
     VoucherCancelResponse,
     VoucherCreate,
     VoucherRead,
+    VoucherUpdate,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["accounting"])
@@ -76,6 +78,16 @@ async def create_ledger_endpoint(
     return await service.create_ledger(db, payload, company_id=company_id)
 
 
+@router.patch("/ledgers/{ledger_id}", response_model=LedgerRead)
+async def update_ledger_endpoint(
+    ledger_id: int,
+    payload: LedgerUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int | None, Query(ge=1)] = None,
+) -> LedgerRead:
+    return await service.update_ledger(db, ledger_id, payload, company_id=company_id)
+
+
 @router.get("/vouchers", response_model=DayBookReportRead)
 async def list_vouchers_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -113,6 +125,16 @@ async def get_voucher_endpoint(
     company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> VoucherRead:
     return await service.get_voucher(db, voucher_id, company_id=company_id)
+
+
+@router.put("/vouchers/{voucher_id}", response_model=VoucherRead)
+async def update_voucher_endpoint(
+    voucher_id: int,
+    payload: VoucherUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int | None, Query(ge=1)] = None,
+) -> VoucherRead:
+    return await service.update_voucher(db, voucher_id, payload, company_id=company_id)
 
 
 @router.post("/vouchers/{voucher_id}/cancel", response_model=VoucherCancelResponse)

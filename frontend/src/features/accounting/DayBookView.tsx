@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Ban, FileSpreadsheet, Printer, RotateCcw, Search } from 'lucide-react'
+import { Ban, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { ApiVoucherStatus, ApiVoucherType, VoucherDTO } from '../../lib/api'
 import type { VoucherType } from '../../lib/dummyData'
@@ -16,16 +16,24 @@ import {
   type DataTableColumnDef,
   type LedgerColumnMeta,
 } from '../../components/ui/DataTable'
-import { StatusIndicator } from '../../components/ui/Badge'
+import { Badge, StatusIndicator } from '../../components/ui/Badge'
 
 export interface DayBookViewProps {
+  selectedVoucherId?: number | null
+  onSelectVoucher?: (voucher: VoucherDTO | null) => void
   onOpenVoucher: (type: VoucherType) => void
+  onEditVoucher: (voucher: VoucherDTO) => void
+  onOpenEditLog: (voucher: VoucherDTO) => void
   onOpenLedgerStatement: (ledgerId: number) => void
   onNotify: (message: string) => void
 }
 
 export function DayBookView({
+  selectedVoucherId,
+  onSelectVoucher,
   onOpenVoucher,
+  onEditVoucher,
+  onOpenEditLog,
   onOpenLedgerStatement,
   onNotify,
 }: DayBookViewProps) {
@@ -34,7 +42,8 @@ export function DayBookView({
   const [voucherType, setVoucherType] = useState<'' | ApiVoucherType>('')
   const [statusFilter, setStatusFilter] = useState<'' | ApiVoucherStatus>('')
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [internalSelectedId, setInternalSelectedId] = useState<number | null>(null)
+  const selectedId = selectedVoucherId !== undefined ? selectedVoucherId : internalSelectedId
 
   const dayBookQuery = useDayBook({
     from_date: fromDate || undefined,
@@ -87,17 +96,35 @@ export function DayBookView({
       {
         accessorKey: 'voucher_number',
         header: 'Voucher No.',
-        meta: { align: 'left', mono: true, width: '150px' } satisfies LedgerColumnMeta,
-        cell: ({ row }) => (
-          <span
-            className={cn(
-              'code-mono text-[13px] font-medium text-primary-text',
-              row.original.status === 'CANCELLED' && 'line-through text-disabled-text',
-            )}
-          >
-            {row.original.voucher_number}
-          </span>
-        ),
+        meta: { align: 'left', mono: true, width: '190px' } satisfies LedgerColumnMeta,
+        cell: ({ row }) => {
+          const ver = row.original.version_seq ?? 1
+          return (
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <span
+                className={cn(
+                  'code-mono text-[13px] font-medium text-primary-text',
+                  row.original.status === 'CANCELLED' && 'line-through text-disabled-text',
+                )}
+              >
+                {row.original.voucher_number}
+              </span>
+              {ver > 1 ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenEditLog(row.original)
+                  }}
+                  title="Inspect MCA Rule 3(1) Edit Log (Alt+Q)"
+                  className="inline-flex items-center rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-accent hover:border-accent cursor-pointer"
+                >
+                  <span className="code-mono">v{ver}</span> · Edited
+                </button>
+              ) : null}
+            </div>
+          )
+        },
       },
       {
         accessorKey: 'voucher_type',
@@ -179,7 +206,7 @@ export function DayBookView({
         },
       },
     ],
-    [],
+    [onOpenEditLog],
   )
 
   return (
@@ -279,7 +306,11 @@ export function DayBookView({
           onRetry={() => dayBookQuery.refetch()}
           selectedRowId={selectedId !== null ? String(selectedId) : null}
           getRowId={(r) => String(r.id)}
-          onRowActivate={(r) => setSelectedId(r.id === selectedId ? null : r.id)}
+          onRowActivate={(r) => {
+            const nextVoucher = r.id === selectedId ? null : r
+            setInternalSelectedId(nextVoucher?.id ?? null)
+            onSelectVoucher?.(nextVoucher)
+          }}
           emptyTitle="No vouchers in selected range"
           emptyDescription="Adjust date/type filters or post a new balanced voucher."
           footer={
@@ -317,8 +348,32 @@ export function DayBookView({
               <CardTitle>
                 <span className="code-mono">{selectedVoucher.voucher_number}</span>
               </CardTitle>
+              {(selectedVoucher.version_seq ?? 1) > 1 ? (
+                <Badge variant="accent" icon={false}>
+                  <span className="code-mono">v{selectedVoucher.version_seq}</span> · Edited
+                </Badge>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <Button
+                variant="secondary"
+                size="sm"
+                shortcut="Alt+Q"
+                leftIcon={<History className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                onClick={() => onOpenEditLog(selectedVoucher)}
+              >
+                Edit Log
+              </Button>
+              {selectedVoucher.status !== 'CANCELLED' ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  onClick={() => onEditVoucher(selectedVoucher)}
+                >
+                  {selectedVoucher.invoice_id ? 'Edit Invoice' : 'Edit Voucher'}
+                </Button>
+              ) : null}
               {selectedVoucher.status === 'POSTED' && !selectedVoucher.reversed_voucher_id ? (
                 <>
                   <Button
@@ -341,7 +396,14 @@ export function DayBookView({
                   </Button>
                 </>
               ) : null}
-              <Button variant="ghost" size="sm" onClick={() => setSelectedId(null)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setInternalSelectedId(null)
+                  onSelectVoucher?.(null)
+                }}
+              >
                 Close
               </Button>
             </div>

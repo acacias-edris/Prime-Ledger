@@ -233,6 +233,9 @@ class Voucher(Base):
     reversed_voucher_id: Mapped[int | None] = mapped_column(
         ForeignKey("vouchers.id", ondelete="RESTRICT"), nullable=True, index=True
     )
+    version_seq: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )

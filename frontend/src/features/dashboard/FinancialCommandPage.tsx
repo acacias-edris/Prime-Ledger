@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  History,
   Info,
   Landmark,
+  Pencil,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -46,6 +48,8 @@ export interface FinancialCommandPageProps {
   selectedVoucherId: number | null
   onSelectVoucher: (voucher: VoucherDTO | null) => void
   onOpenVoucher: (type: VoucherType) => void
+  onEditVoucher?: (voucher: VoucherDTO) => void
+  onOpenEditLog?: (voucher: VoucherDTO) => void
   onOpenLedgerStatement: (ledgerId: number) => void
   onNavigateReport: (navId: string) => void
   onNotify: (message: string) => void
@@ -99,6 +103,8 @@ export function FinancialCommandPage({
   selectedVoucherId,
   onSelectVoucher,
   onOpenVoucher,
+  onEditVoucher,
+  onOpenEditLog,
   onOpenLedgerStatement,
   onNavigateReport,
   onNotify,
@@ -170,19 +176,35 @@ export function FinancialCommandPage({
       {
         accessorKey: 'voucher_number',
         header: 'Voucher No.',
-        meta: { align: 'left', mono: true, width: '148px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, width: '176px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
+          const ver = row.original.version_seq ?? 1
           return (
-            <span
-              className={cn(
-                'inline-flex items-center gap-1.5 code-mono text-[13px] font-medium text-muted-text',
-                cancelled && 'line-through text-disabled-text',
-              )}
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-text/60" aria-hidden="true" />
-              <span>{row.original.voucher_number}</span>
-            </span>
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 code-mono text-[13px] font-medium text-muted-text',
+                  cancelled && 'line-through text-disabled-text',
+                )}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-text/60" aria-hidden="true" />
+                <span>{row.original.voucher_number}</span>
+              </span>
+              {ver > 1 ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenEditLog?.(row.original)
+                  }}
+                  title="Inspect MCA Rule 3(1) Edit Log (Alt+Q)"
+                  className="inline-flex items-center rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-accent hover:border-accent cursor-pointer"
+                >
+                  <span className="code-mono">v{ver}</span> · Edited
+                </button>
+              ) : null}
+            </div>
           )
         },
       },
@@ -283,7 +305,7 @@ export function FinancialCommandPage({
         },
       },
     ],
-    [density],
+    [density, onOpenEditLog],
   )
 
   const kpis = kpisQuery.data
@@ -695,9 +717,35 @@ export function FinancialCommandPage({
                   <StatusIndicator variant={getStatusVariant(selectedVoucher.status)}>
                     {selectedVoucher.status}
                   </StatusIndicator>
+                  {(selectedVoucher.version_seq ?? 1) > 1 ? (
+                    <Badge variant="accent" icon={false}>
+                      <span className="code-mono">v{selectedVoucher.version_seq}</span> · Edited
+                    </Badge>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  {onOpenEditLog ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      shortcut="Alt+Q"
+                      leftIcon={<History className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      onClick={() => onOpenEditLog(selectedVoucher)}
+                    >
+                      Edit Log
+                    </Button>
+                  ) : null}
+                  {onEditVoucher && selectedVoucher.status !== 'CANCELLED' ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      onClick={() => onEditVoucher(selectedVoucher)}
+                    >
+                      {selectedVoucher.invoice_id ? 'Edit Invoice' : 'Edit Voucher'}
+                    </Button>
+                  ) : null}
                   {selectedVoucher.status === 'POSTED' && !selectedVoucher.reversed_voucher_id ? (
                     <>
                       <Button

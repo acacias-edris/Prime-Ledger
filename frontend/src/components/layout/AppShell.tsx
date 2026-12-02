@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   HelpCircle,
+  History,
   Landmark,
   LayoutDashboard,
   ListTree,
@@ -127,6 +128,12 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
     label: 'GST & Tax',
     section: 'core',
     icon: <FileCheck2 className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+  },
+  {
+    id: 'audit-trail',
+    label: 'Audit Trail (MCA)',
+    section: 'core',
+    icon: <History className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'automation',

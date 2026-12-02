@@ -186,6 +186,9 @@ class Invoice(Base):
         MoneyNumeric18_4, nullable=False, default=ZERO, server_default="0"
     )
     narration: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    version_seq: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     cancelled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

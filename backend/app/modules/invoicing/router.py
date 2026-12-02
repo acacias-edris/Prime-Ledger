@@ -13,6 +13,7 @@ from app.modules.invoicing.schemas import (
     InvoiceCancelRequest,
     InvoiceCreate,
     InvoiceDetailRead,
+    InvoiceEditRequest,
     InvoiceListItem,
     InvoiceUpdate,
 )
@@ -62,7 +63,6 @@ async def get_invoice_endpoint(
 
 
 @router.patch("/{invoice_id}", response_model=InvoiceDetailRead)
-@router.put("/{invoice_id}", response_model=InvoiceDetailRead)
 async def update_invoice_endpoint(
     invoice_id: int,
     payload: InvoiceUpdate,
@@ -70,6 +70,18 @@ async def update_invoice_endpoint(
     company_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> InvoiceDetailRead:
     return await service.update_invoice(
+        db, invoice_id, payload, company_id=company_id
+    )
+
+
+@router.put("/{invoice_id}", response_model=InvoiceDetailRead)
+async def edit_invoice_endpoint(
+    invoice_id: int,
+    payload: InvoiceEditRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int | None, Query(ge=1)] = None,
+) -> InvoiceDetailRead:
+    return await service.edit_invoice(
         db, invoice_id, payload, company_id=company_id
     )
 

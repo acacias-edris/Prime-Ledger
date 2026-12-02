@@ -277,6 +277,7 @@ export interface InvoiceListItemDTO {
   grand_total: string
   total_cogs: string
   status: InvoiceStatus
+  version_seq?: number
   created_at: string
 }
 
@@ -361,6 +362,7 @@ export interface InvoiceDetailDTO {
   grand_total: string
   total_cogs: string
   status: InvoiceStatus
+  version_seq?: number
   narration: string
   cancelled_at: string | null
   cancellation_reason: string | null
@@ -419,6 +421,11 @@ export interface InvoiceCreatePayload {
     batch_ref?: string | null
     expiry_date?: string | null
   }>
+}
+
+export interface InvoiceEditPayload extends InvoiceCreatePayload {
+  expected_version_seq: number
+  edit_reason: string
 }
 
 export const GST_INVENTORY_KEYS = {
@@ -511,6 +518,12 @@ export const gstInventoryApi = {
   createInvoice: (payload: InvoiceCreatePayload) =>
     requestJson<InvoiceDetailDTO>('/invoices', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateInvoice: (invoiceId: number, payload: InvoiceEditPayload) =>
+    requestJson<InvoiceDetailDTO>(`/invoices/${invoiceId}`, {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
@@ -686,6 +699,26 @@ export function useCreateInvoice() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: GST_INVENTORY_KEYS.all })
       qc.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      qc.invalidateQueries({ queryKey: ['audit-logs'] })
+    },
+  })
+}
+
+export function useUpdateInvoice() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      invoiceId,
+      payload,
+    }: {
+      invoiceId: number
+      payload: InvoiceEditPayload
+    }) => gstInventoryApi.updateInvoice(invoiceId, payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: GST_INVENTORY_KEYS.all })
+      qc.invalidateQueries({ queryKey: ACCOUNTING_KEYS.all })
+      qc.invalidateQueries({ queryKey: ['india-tax'] })
+      qc.invalidateQueries({ queryKey: ['audit-logs'] })
     },
   })
 }

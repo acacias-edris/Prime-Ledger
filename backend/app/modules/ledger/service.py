@@ -26,8 +26,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import ZERO, MoneyNumeric18_4, quantize_money
+from app.models.audit import AuditActionType, AuditEntityType
 from app.models.banking import ReconciliationMatch
 from app.models.company import Company, FiscalYear
+from app.models.invoicing import Invoice
 from app.models.ledger import (
     AccountGroup,
     AccountNature,
@@ -39,6 +41,7 @@ from app.models.ledger import (
     VoucherStatus,
     VoucherType,
 )
+from app.modules.audit.service import record_audit_event
 from app.modules.ledger.exceptions import (
     AccountingError,
     ConcurrencyConflictError,
@@ -60,6 +63,7 @@ from app.modules.ledger.schemas import (
     LedgerRead,
     LedgerStatementRead,
     LedgerStatementRow,
+    LedgerUpdate,
     ProfitLossReportRead,
     StatementLineItem,
     TrialBalanceGroupSummary,
@@ -70,6 +74,7 @@ from app.modules.ledger.schemas import (
     VoucherCreate,
     VoucherLineRead,
     VoucherRead,
+    VoucherUpdate,
 )
 
 VOUCHER_TYPE_PREFIX: dict[VoucherType, str] = {
@@ -188,7 +193,9 @@ def _format_fy_code(fy: FiscalYear) -> str:
     return f"{fy.start_date.year % 100:02d}-{fy.end_date.year % 100:02d}"
 
 
-def _serialize_voucher(voucher: Voucher) -> VoucherRead:
+def _serialize_voucher(
+    voucher: Voucher, *, invoice_id: int | None = None
+) -> VoucherRead:
     lines_out: list[VoucherLineRead] = []
     total_dr = ZERO
     total_cr = ZERO
@@ -230,6 +237,8 @@ def _serialize_voucher(voucher: Voucher) -> VoucherRead:
         narration=voucher.narration,
         status=VoucherStatus(voucher.status),
         reversed_voucher_id=voucher.reversed_voucher_id,
+        version_seq=int(getattr(voucher, "version_seq", 1) or 1),
+        invoice_id=invoice_id,
         particulars=particulars,
         total_debit=total_dr,
         total_credit=total_cr,
@@ -237,6 +246,61 @@ def _serialize_voucher(voucher: Voucher) -> VoucherRead:
         updated_at=voucher.updated_at,
         lines=lines_out,
     )
+
+
+def _voucher_audit_snapshot(
+    voucher: Voucher, ledgers_by_id: dict[int, Ledger] | None = None
+) -> dict:
+    total_dr = ZERO
+    total_cr = ZERO
+    lines_snap: list[dict] = []
+    for ln in voucher.lines:
+        dr = quantize_money(ln.debit_amount)
+        cr = quantize_money(ln.credit_amount)
+        total_dr += dr
+        total_cr += cr
+        ldg = ledgers_by_id.get(ln.ledger_id) if ledgers_by_id else ln.ledger
+        lines_snap.append(
+            {
+                "ledger_id": ln.ledger_id,
+                "ledger_code": ldg.code if ldg else "",
+                "ledger_name": ldg.name if ldg else "",
+                "debit_amount": dr,
+                "credit_amount": cr,
+                "line_narration": ln.line_narration,
+            }
+        )
+    return {
+        "voucher_number": voucher.voucher_number,
+        "voucher_type": voucher.voucher_type,
+        "voucher_date": voucher.voucher_date,
+        "reference_no": voucher.reference_no,
+        "narration": voucher.narration,
+        "status": voucher.status,
+        "reversed_voucher_id": voucher.reversed_voucher_id,
+        "version_seq": int(getattr(voucher, "version_seq", 1) or 1),
+        "total_debit": total_dr,
+        "total_credit": total_cr,
+        "lines": lines_snap,
+    }
+
+
+def _ledger_audit_snapshot(ledger: Ledger) -> dict:
+    return {
+        "code": ledger.code,
+        "name": ledger.name,
+        "group_id": ledger.group_id,
+        "group_name": ledger.group.name if ledger.group else "",
+        "opening_balance": quantize_money(ledger.opening_balance),
+        "opening_dr_cr": ledger.opening_dr_cr,
+        "party_gstin": ledger.party_gstin,
+        "party_state_code": ledger.party_state_code,
+        "party_pan": ledger.party_pan,
+        "deductee_type": ledger.deductee_type,
+        "default_tds_section_id": ledger.default_tds_section_id,
+        "credit_days": ledger.credit_days,
+        "is_active": bool(ledger.is_active),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -400,13 +464,30 @@ async def _flush_post_commit(
     fy: FiscalYear,
     *,
     commit: bool = True,
+    audit_action: str | None = None,
+    audit_before: dict | None = None,
+    audit_reason: str | None = None,
 ) -> None:
-    """Two-phase post: INSERT as DRAFT -> flush lines -> UPDATE status='POSTED' -> COMMIT."""
+    """Two-phase post: INSERT as DRAFT -> flush lines -> UPDATE status='POSTED' -> audit -> COMMIT."""
     try:
         await db.flush()
         if target_status == VoucherStatus.POSTED.value:
             voucher.status = VoucherStatus.POSTED.value
             await db.flush()
+        if audit_action is not None:
+            await record_audit_event(
+                db,
+                company_id=voucher.company_id,
+                entity_type=AuditEntityType.VOUCHER.value,
+                entity_id=voucher.id,
+                entity_ref=voucher.voucher_number,
+                action_type=audit_action,
+                before_snapshot=audit_before,
+                after_snapshot=_voucher_audit_snapshot(voucher),
+                effective_date=voucher.voucher_date,
+                edit_reason=audit_reason,
+                version_seq=int(getattr(voucher, "version_seq", 1) or 1),
+            )
         if commit:
             await db.commit()
     except IntegrityError as exc:
@@ -687,8 +768,134 @@ async def create_ledger(
         is_system_ledger=False,
         is_active=True,
     )
+    ledger.group = group
     db.add(ledger)
     try:
+        await db.flush()
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.LEDGER.value,
+            entity_id=ledger.id,
+            entity_ref=ledger.code,
+            action_type=AuditActionType.CREATE.value,
+            before_snapshot=None,
+            after_snapshot=_ledger_audit_snapshot(ledger),
+            version_seq=1,
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise DuplicateResourceError(
+            f"A ledger with code '{ledger.code}' or name '{ledger.name}' already exists."
+        ) from exc
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Ledger master is busy with another write; please retry."
+            ) from exc
+        raise
+
+    await db.refresh(ledger, attribute_names=["group"])
+    abs_bal, side = _split_signed_balance(
+        _opening_signed(ledger), normal_nature=ledger.group.nature
+    )
+    return LedgerRead(
+        id=ledger.id,
+        company_id=ledger.company_id,
+        group_id=ledger.group_id,
+        group_name=ledger.group.name,
+        group_nature=AccountNature(ledger.group.nature),
+        code=ledger.code,
+        name=ledger.name,
+        opening_balance=quantize_money(ledger.opening_balance),
+        opening_dr_cr=DrCr(ledger.opening_dr_cr),
+        closing_balance=abs_bal,
+        closing_dr_cr=side,
+        party_gstin=ledger.party_gstin,
+        party_state_code=ledger.party_state_code,
+        party_pan=ledger.party_pan,
+        deductee_type=ledger.deductee_type,
+        default_tds_section_id=ledger.default_tds_section_id,
+        credit_days=ledger.credit_days,
+        is_system_ledger=ledger.is_system_ledger,
+        is_active=ledger.is_active,
+    )
+
+
+async def update_ledger(
+    db: AsyncSession,
+    ledger_id: int,
+    payload: LedgerUpdate,
+    company_id: int | None = None,
+) -> LedgerRead:
+    await begin_write_transaction(db)
+    company = await _get_company(db, company_id)
+    await _acquire_company_write_lock(db, company.id)
+
+    stmt = (
+        select(Ledger)
+        .options(selectinload(Ledger.group))
+        .where(Ledger.id == ledger_id, Ledger.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
+    ledger = (await db.execute(stmt)).scalar_one_or_none()
+    if ledger is None:
+        raise ResourceNotFoundError(f"Ledger id={ledger_id} not found.")
+
+    before_snap = _ledger_audit_snapshot(ledger)
+    old_group_id = ledger.group_id
+
+    update_data = payload.model_dump(exclude_unset=True)
+    edit_reason = update_data.pop("edit_reason", None)
+    if "group_id" in update_data and update_data["group_id"] is not None:
+        grp = await db.get(AccountGroup, update_data["group_id"])
+        if grp is None or grp.company_id != company.id:
+            raise ResourceNotFoundError(
+                f"AccountGroup id={update_data['group_id']} not found for company."
+            )
+        ledger.group_id = grp.id
+        ledger.group = grp
+    if "name" in update_data and update_data["name"] is not None:
+        ledger.name = update_data["name"].strip()
+    if "party_gstin" in update_data:
+        val = update_data["party_gstin"]
+        ledger.party_gstin = val.strip().upper() if val and val.strip() else None
+    if "party_state_code" in update_data:
+        val = update_data["party_state_code"]
+        ledger.party_state_code = val.strip() if val and val.strip() else None
+    if "party_pan" in update_data:
+        val = update_data["party_pan"]
+        ledger.party_pan = val.strip().upper() if val and val.strip() else None
+    if "deductee_type" in update_data and update_data["deductee_type"] is not None:
+        ledger.deductee_type = update_data["deductee_type"]
+    if "default_tds_section_id" in update_data:
+        ledger.default_tds_section_id = update_data["default_tds_section_id"]
+    if "credit_days" in update_data and update_data["credit_days"] is not None:
+        ledger.credit_days = update_data["credit_days"]
+    if "is_active" in update_data and update_data["is_active"] is not None:
+        ledger.is_active = bool(update_data["is_active"])
+
+    try:
+        await db.flush()
+        after_snap = _ledger_audit_snapshot(ledger)
+        action = (
+            AuditActionType.RECLASSIFY.value
+            if ledger.group_id != old_group_id
+            else AuditActionType.UPDATE.value
+        )
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.LEDGER.value,
+            entity_id=ledger.id,
+            entity_ref=ledger.code,
+            action_type=action,
+            before_snapshot=before_snap,
+            after_snapshot=after_snap,
+            edit_reason=edit_reason,
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -816,6 +1023,7 @@ async def create_voucher(
         orm_lines.append(
             VoucherLine(
                 ledger_id=ledger.id,
+                ledger=ledger,
                 debit_amount=dr,
                 credit_amount=cr,
                 line_narration=line_in.line_narration.strip()
@@ -864,11 +1072,19 @@ async def create_voucher(
         status=VoucherStatus.DRAFT.value
         if target_status == VoucherStatus.POSTED.value
         else target_status,
+        version_seq=1,
         lines=orm_lines,
     )
     db.add(voucher)
     await _flush_post_commit(
-        db, voucher, target_status, voucher_number, fy, commit=commit
+        db,
+        voucher,
+        target_status,
+        voucher_number,
+        fy,
+        commit=commit,
+        audit_action=AuditActionType.CREATE.value,
+        audit_before=None,
     )
 
     return await get_voucher(db, voucher.id, company_id=company.id)
@@ -886,7 +1102,238 @@ async def get_voucher(
     voucher = (await db.execute(stmt)).scalar_one_or_none()
     if voucher is None:
         raise ResourceNotFoundError(f"Voucher id={voucher_id} not found.")
-    return _serialize_voucher(voucher)
+    linked_invoice_id = (
+        await db.execute(
+            select(Invoice.id).where(
+                Invoice.company_id == company.id,
+                Invoice.voucher_id == voucher.id,
+            )
+        )
+    ).scalar_one_or_none()
+    return _serialize_voucher(voucher, invoice_id=linked_invoice_id)
+
+
+async def update_voucher(
+    db: AsyncSession,
+    voucher_id: int,
+    payload: VoucherUpdate,
+    company_id: int | None = None,
+) -> VoucherRead:
+    await begin_write_transaction(db)
+    company = await _get_company(db, company_id)
+    await _acquire_company_write_lock(db, company.id)
+
+    stmt = (
+        select(Voucher)
+        .options(selectinload(Voucher.lines).selectinload(VoucherLine.ledger))
+        .where(Voucher.id == voucher_id, Voucher.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
+    voucher = (await db.execute(stmt)).scalar_one_or_none()
+    if voucher is None:
+        raise ResourceNotFoundError(f"Voucher id={voucher_id} not found.")
+
+    if int(voucher.version_seq) != int(payload.expected_version_seq):
+        raise AccountingError(
+            "Voucher was modified elsewhere; reload and retry.",
+            status_code=409,
+            error_code="OPTIMISTIC_LOCK_CONFLICT",
+            details={
+                "expected_version_seq": payload.expected_version_seq,
+                "current_version_seq": int(voucher.version_seq),
+            },
+        )
+
+    if voucher.status == VoucherStatus.CANCELLED.value:
+        raise InvalidVoucherError(
+            f"Voucher {voucher.voucher_number} is CANCELLED and cannot be edited."
+        )
+
+    if voucher.status == VoucherStatus.POSTED.value and (
+        not payload.edit_reason or len(payload.edit_reason.strip()) < 3
+    ):
+        raise InvalidVoucherError(
+            "edit_reason (minimum 3 characters) is required when editing a posted voucher."
+        )
+
+    linked_inv = (
+        await db.execute(
+            select(Invoice.id, Invoice.invoice_number).where(
+                Invoice.company_id == company.id,
+                Invoice.voucher_id == voucher.id,
+            )
+        )
+    ).first()
+    if linked_inv is not None:
+        raise AccountingError(
+            f"Voucher {voucher.voucher_number} is backed by Invoice {linked_inv.invoice_number}; "
+            f"edit it via PUT /api/v1/invoices/{linked_inv.id} so GST, Inventory, and TDS stay synchronized.",
+            status_code=422,
+            error_code="INVOICE_BACKED_VOUCHER",
+            details={
+                "invoice_id": linked_inv.id,
+                "invoice_number": linked_inv.invoice_number,
+            },
+        )
+
+    orig_fy = await db.get(FiscalYear, voucher.fiscal_year_id)
+    if orig_fy is None:
+        raise ResourceNotFoundError(f"Fiscal year id={voucher.fiscal_year_id} not found.")
+    _assert_period_open(orig_fy, voucher.voucher_date)
+
+    target_fy = await _fy_for_date(db, company.id, payload.voucher_date)
+    if target_fy is None:
+        raise InvalidVoucherError(
+            f"Voucher date {payload.voucher_date.isoformat()} is not inside any configured fiscal year."
+        )
+    _assert_period_open(target_fy, payload.voucher_date)
+    if target_fy.id != orig_fy.id:
+        raise InvalidVoucherError(
+            f"Voucher date must remain inside fiscal year {orig_fy.label}."
+        )
+
+    vline_ids = [ln.id for ln in voucher.lines]
+    if vline_ids:
+        recon_match_id = (
+            await db.execute(
+                select(ReconciliationMatch.id)
+                .where(
+                    ReconciliationMatch.company_id == company.id,
+                    ReconciliationMatch.voucher_line_id.in_(vline_ids),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if recon_match_id is not None:
+            raise AccountingError(
+                f"Voucher {voucher.voucher_number} is reconciled in Banking BRS; "
+                "unmatch it before editing.",
+                status_code=409,
+                error_code="VOUCHER_RECONCILED",
+            )
+
+    if len(payload.lines) < 2:
+        raise InvalidVoucherError("A double-entry voucher requires at least 2 lines.")
+
+    requested_ids = {ln.ledger_id for ln in payload.lines if ln.ledger_id is not None}
+    requested_codes = {
+        ln.account_code.strip().upper()
+        for ln in payload.lines
+        if ln.ledger_id is None and ln.account_code
+    }
+    filters = []
+    if requested_ids:
+        filters.append(Ledger.id.in_(requested_ids))
+    if requested_codes:
+        filters.append(Ledger.code.in_(requested_codes))
+    if not filters:
+        raise InvalidVoucherError("Every line must reference a ledger_id or account_code.")
+
+    ledgers_stmt = select(Ledger).where(
+        Ledger.company_id == company.id,
+        Ledger.is_active.is_(True),
+        or_(*filters),
+    )
+    resolved_ledgers = list((await db.execute(ledgers_stmt)).scalars().all())
+    by_id = {l.id: l for l in resolved_ledgers}
+    by_code = {l.code.upper(): l for l in resolved_ledgers}
+
+    total_dr = ZERO
+    total_cr = ZERO
+    new_orm_lines: list[VoucherLine] = []
+    for idx, line_in in enumerate(payload.lines, start=1):
+        if line_in.ledger_id is not None:
+            ledger = by_id.get(line_in.ledger_id)
+            if ledger is None:
+                raise ResourceNotFoundError(
+                    f"Line #{idx}: Ledger id={line_in.ledger_id} not found or inactive."
+                )
+        else:
+            code_key = (line_in.account_code or "").strip().upper()
+            ledger = by_code.get(code_key)
+            if ledger is None:
+                raise ResourceNotFoundError(
+                    f"Line #{idx}: Ledger account_code='{code_key}' not found or inactive."
+                )
+
+        dr = quantize_money(line_in.debit_amount)
+        cr = quantize_money(line_in.credit_amount)
+        if not ((dr > ZERO and cr == ZERO) or (cr > ZERO and dr == ZERO)):
+            raise InvalidVoucherError(
+                f"Line #{idx} ({ledger.code}): must have strictly either debit > 0 OR credit > 0."
+            )
+        total_dr += dr
+        total_cr += cr
+        new_orm_lines.append(
+            VoucherLine(
+                ledger_id=ledger.id,
+                ledger=ledger,
+                debit_amount=dr,
+                credit_amount=cr,
+                line_narration=line_in.line_narration.strip()
+                if line_in.line_narration
+                else None,
+            )
+        )
+
+    was_posted = voucher.status == VoucherStatus.POSTED.value
+    if was_posted:
+        if total_dr <= ZERO:
+            raise InvalidVoucherError("Total voucher amount must exceed 0.0000.")
+        if total_dr != total_cr:
+            raise UnbalancedVoucherError(total_debit=total_dr, total_credit=total_cr)
+
+    before_snap = _voucher_audit_snapshot(voucher)
+
+    try:
+        voucher.version_seq = int(voucher.version_seq) + 1
+        if was_posted:
+            voucher.status = VoucherStatus.DRAFT.value
+            await db.flush()
+
+        voucher.lines.clear()
+        await db.flush()
+
+        voucher.voucher_date = payload.voucher_date
+        voucher.reference_no = payload.reference_no.strip() if payload.reference_no else None
+        voucher.narration = payload.narration.strip()
+        voucher.lines = new_orm_lines
+        await db.flush()
+
+        if was_posted:
+            voucher.status = VoucherStatus.POSTED.value
+            await db.flush()
+
+        after_snap = _voucher_audit_snapshot(voucher, ledgers_by_id=by_id)
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.VOUCHER.value,
+            entity_id=voucher.id,
+            entity_ref=voucher.voucher_number,
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=before_snap,
+            after_snapshot=after_snap,
+            effective_date=voucher.voucher_date,
+            edit_reason=payload.edit_reason.strip() if payload.edit_reason else None,
+            version_seq=int(voucher.version_seq),
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _map_integrity_error(exc, voucher.voucher_number, orig_fy) from exc
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Ledger is busy with another posting; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    return await get_voucher(db, voucher.id, company_id=company.id)
 
 
 async def cancel_voucher(
@@ -953,11 +1400,20 @@ async def cancel_voucher(
                     status_code=409,
                     error_code="VOUCHER_RECONCILED",
                 )
+        before_snap = _voucher_audit_snapshot(voucher)
         voucher.status = VoucherStatus.CANCELLED.value
+        voucher.version_seq = int(voucher.version_seq) + 1
         if reason_note:
             voucher.narration = f"{voucher.narration}{reason_note}"[:500]
         await _flush_post_commit(
-            db, voucher, VoucherStatus.CANCELLED.value, voucher.voucher_number, voucher_fy
+            db,
+            voucher,
+            VoucherStatus.CANCELLED.value,
+            voucher.voucher_number,
+            voucher_fy,
+            audit_action=AuditActionType.CANCEL.value,
+            audit_before=before_snap,
+            audit_reason=payload.reason,
         )
         updated = await get_voucher(db, voucher.id, company_id=company.id)
         return VoucherCancelResponse(original_voucher=updated, reversal_voucher=None, action="CANCELLED")
@@ -981,6 +1437,7 @@ async def cancel_voucher(
     mirror_lines = [
         VoucherLine(
             ledger_id=ln.ledger_id,
+            ledger=ln.ledger,
             debit_amount=quantize_money(ln.credit_amount),
             credit_amount=quantize_money(ln.debit_amount),
             line_narration=f"Reversal of {voucher.voucher_number}",
@@ -997,10 +1454,20 @@ async def cancel_voucher(
         narration=f"Reversal of {voucher.voucher_number}{reason_note}"[:500],
         status=VoucherStatus.DRAFT.value,
         reversed_voucher_id=voucher.id,
+        version_seq=1,
         lines=mirror_lines,
     )
     db.add(reversal)
-    await _flush_post_commit(db, reversal, VoucherStatus.POSTED.value, rev_number, rev_fy)
+    await _flush_post_commit(
+        db,
+        reversal,
+        VoucherStatus.POSTED.value,
+        rev_number,
+        rev_fy,
+        audit_action=AuditActionType.CREATE.value,
+        audit_before=None,
+        audit_reason=payload.reason,
+    )
 
     original_read = await get_voucher(db, voucher.id, company_id=company.id)
     reversal_read = await get_voucher(db, reversal.id, company_id=company.id)
@@ -1042,7 +1509,19 @@ async def get_day_book(
         stmt = stmt.where(Voucher.status == status.value)
 
     vouchers = list((await db.execute(stmt)).scalars().all())
-    serialized = [_serialize_voucher(v) for v in vouchers]
+    voucher_ids = [v.id for v in vouchers]
+    inv_map: dict[int, int] = {}
+    if voucher_ids:
+        inv_rows = (
+            await db.execute(
+                select(Invoice.voucher_id, Invoice.id).where(
+                    Invoice.company_id == company.id,
+                    Invoice.voucher_id.in_(voucher_ids),
+                )
+            )
+        ).all()
+        inv_map = {int(vid): int(iid) for vid, iid in inv_rows if vid is not None}
+    serialized = [_serialize_voucher(v, invoice_id=inv_map.get(v.id)) for v in vouchers]
 
     if search and search.strip():
         q = search.strip().lower()

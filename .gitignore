@@ -49,3 +49,6 @@ ERROR_LOG.md
 Thumbs.db
 .vscode/settings.json
 *.swp
+
+# Local OCR uploaded bills (never commit)
+backend/uploads/

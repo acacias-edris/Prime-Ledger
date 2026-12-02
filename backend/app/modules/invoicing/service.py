@@ -13,12 +13,15 @@ from sqlalchemy.orm import selectinload
 from app.core.database import begin_write_transaction
 from app.core.indian_words import amount_to_indian_words
 from app.core.money import MONEY_QUANT, ZERO, quantize_money
+from app.models.audit import AuditActionType, AuditEntityType
+from app.models.banking import ReconciliationMatch
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab
 from app.models.inventory import (
     FifoLotAllocation,
     Godown,
     InventoryItem,
+    InventoryLot,
     ItemType,
     MovementReason,
     StockDirection,
@@ -43,11 +46,13 @@ from app.models.ledger import (
     VoucherType,
 )
 from app.models.tax_compliance import TdsDeduction, TdsSection
+from app.modules.audit.service import record_audit_event
 from app.modules.inventory import service as inventory_service
 from app.modules.invoicing.schemas import (
     InvoiceCancelRequest,
     InvoiceCreate,
     InvoiceDetailRead,
+    InvoiceEditRequest,
     InvoiceLineRead,
     InvoiceListItem,
     InvoiceUpdate,
@@ -283,7 +288,7 @@ async def _load_invoice_detail(
     stmt = (
         select(Invoice)
         .options(
-            selectinload(Invoice.voucher),
+            selectinload(Invoice.voucher).selectinload(Voucher.lines),
             selectinload(Invoice.tds_section),
             selectinload(Invoice.lines).selectinload(InvoiceLine.item),
             selectinload(Invoice.lines).selectinload(InvoiceLine.godown),
@@ -300,6 +305,69 @@ async def _load_invoice_detail(
     if party is None:
         raise ResourceNotFoundError(f"Party ledger id={invoice.party_ledger_id} not found.")
     return invoice, company, party
+
+
+def _invoice_audit_snapshot(invoice: Invoice) -> dict:
+    return {
+        "invoice_number": invoice.invoice_number,
+        "invoice_type": invoice.invoice_type,
+        "supply_type": invoice.supply_type,
+        "invoice_date": invoice.invoice_date,
+        "due_date": invoice.due_date,
+        "party_ledger_id": invoice.party_ledger_id,
+        "party_name": invoice.party_name_snapshot,
+        "party_gstin": invoice.party_gstin_snapshot,
+        "origin_state_code": invoice.origin_state_code,
+        "place_of_supply": invoice.place_of_supply,
+        "is_inter_state": bool(invoice.is_inter_state),
+        "is_rcm": bool(invoice.is_rcm),
+        "is_itc_eligible": bool(invoice.is_itc_eligible),
+        "tds_section_id": invoice.tds_section_id,
+        "tds_section_code": invoice.tds_section.section_code if invoice.tds_section else None,
+        "tds_amount": quantize_money(invoice.tds_amount),
+        "original_invoice_id": invoice.original_invoice_id,
+        "supplier_invoice_no": invoice.supplier_invoice_no,
+        "supplier_invoice_date": invoice.supplier_invoice_date,
+        "subtotal": quantize_money(invoice.subtotal),
+        "total_discount": quantize_money(invoice.total_discount),
+        "taxable_total": quantize_money(invoice.taxable_total),
+        "cgst_total": quantize_money(invoice.cgst_total),
+        "sgst_total": quantize_money(invoice.sgst_total),
+        "igst_total": quantize_money(invoice.igst_total),
+        "cess_total": quantize_money(invoice.cess_total),
+        "tax_total": quantize_money(invoice.tax_total),
+        "round_off": quantize_money(invoice.round_off),
+        "grand_total": quantize_money(invoice.grand_total),
+        "total_cogs": quantize_money(invoice.total_cogs),
+        "status": invoice.status,
+        "narration": invoice.narration,
+        "cancellation_reason": invoice.cancellation_reason,
+        "voucher_number": invoice.voucher.voucher_number if invoice.voucher else None,
+        "version_seq": int(getattr(invoice, "version_seq", 1) or 1),
+        "lines": [
+            {
+                "line_no": ln.line_no,
+                "item_sku": ln.item.sku if ln.item else None,
+                "description": ln.description,
+                "godown_code": ln.godown.code if ln.godown else None,
+                "hsn_sac_code": ln.hsn_sac_code,
+                "uqc_code": ln.uqc_code,
+                "quantity": quantize_money(ln.quantity),
+                "unit_price": quantize_money(ln.unit_price),
+                "discount_pct": quantize_money(ln.discount_pct),
+                "discount_amount": quantize_money(ln.discount_amount),
+                "taxable_amount": quantize_money(ln.taxable_amount),
+                "cgst_amount": quantize_money(ln.cgst_amount),
+                "sgst_amount": quantize_money(ln.sgst_amount),
+                "igst_amount": quantize_money(ln.igst_amount),
+                "cess_amount": quantize_money(ln.cess_amount),
+                "line_total": quantize_money(ln.line_total),
+                "line_cogs": quantize_money(ln.line_cogs),
+                "is_itc_eligible": bool(ln.is_itc_eligible),
+            }
+            for ln in sorted(invoice.lines, key=lambda r: r.line_no)
+        ],
+    }
 
 
 def _serialize_invoice_detail(
@@ -448,6 +516,7 @@ def _serialize_invoice_detail(
         grand_total=quantize_money(invoice.grand_total),
         total_cogs=quantize_money(invoice.total_cogs),
         status=InvoiceStatus(invoice.status),
+        version_seq=int(getattr(invoice, "version_seq", 1) or 1),
         narration=invoice.narration,
         cancelled_at=invoice.cancelled_at,
         cancellation_reason=invoice.cancellation_reason,
@@ -687,6 +756,7 @@ async def _post_invoice_internal(
     company: Company,
     fy: FiscalYear,
     invoice: Invoice,
+    existing_voucher: Voucher | None = None,
 ) -> None:
     """
     Executes stock receipts/issues and creates + posts the 1-to-1 balanced Double-Entry
@@ -1304,25 +1374,44 @@ async def _post_invoice_internal(
             )
         )
 
-    voucher = Voucher(
-        company_id=company.id,
-        fiscal_year_id=fy.id,
-        voucher_number=invoice.invoice_number,
-        voucher_type=VoucherType(invoice.invoice_type).value,
-        voucher_date=invoice.invoice_date,
-        reference_no=invoice.supplier_invoice_no or invoice.invoice_number,
-        narration=(
+    if existing_voucher is not None:
+        existing_voucher.version_seq = int(existing_voucher.version_seq) + 1
+        existing_voucher.status = VoucherStatus.DRAFT.value
+        await db.flush()
+        existing_voucher.lines.clear()
+        await db.flush()
+        existing_voucher.voucher_date = invoice.invoice_date
+        existing_voucher.reference_no = invoice.supplier_invoice_no or invoice.invoice_number
+        existing_voucher.narration = (
             invoice.narration.strip()
             or f"{invoice.invoice_type} {invoice.invoice_number} · {invoice.party_name_snapshot}"
-        )[:500],
-        status=VoucherStatus.DRAFT.value,
-        lines=voucher_lines,
-    )
-    db.add(voucher)
-    await db.flush()
+        )[:500]
+        existing_voucher.lines = voucher_lines
+        await db.flush()
+        existing_voucher.status = VoucherStatus.POSTED.value
+        await db.flush()
+        voucher = existing_voucher
+    else:
+        voucher = Voucher(
+            company_id=company.id,
+            fiscal_year_id=fy.id,
+            voucher_number=invoice.invoice_number,
+            voucher_type=VoucherType(invoice.invoice_type).value,
+            voucher_date=invoice.invoice_date,
+            reference_no=invoice.supplier_invoice_no or invoice.invoice_number,
+            narration=(
+                invoice.narration.strip()
+                or f"{invoice.invoice_type} {invoice.invoice_number} · {invoice.party_name_snapshot}"
+            )[:500],
+            status=VoucherStatus.DRAFT.value,
+            version_seq=1,
+            lines=voucher_lines,
+        )
+        db.add(voucher)
+        await db.flush()
 
-    voucher.status = VoucherStatus.POSTED.value
-    await db.flush()
+        voucher.status = VoucherStatus.POSTED.value
+        await db.flush()
 
     await db.execute(
         update(StockMovement)
@@ -1363,6 +1452,466 @@ async def _post_invoice_internal(
         await db.flush()
 
 
+async def _prepare_invoice_payload(
+    db: AsyncSession,
+    *,
+    company: Company,
+    payload: InvoiceCreate,
+) -> tuple[Ledger, str, str, date | None, object, list[InvoiceLine]]:
+    party = await db.get(Ledger, payload.party_ledger_id)
+    if party is None or party.company_id != company.id or not party.is_active:
+        raise ResourceNotFoundError(
+            f"Party ledger id={payload.party_ledger_id} not found or inactive."
+        )
+
+    orig: Invoice | None = None
+    if (
+        payload.invoice_type in (InvoiceType.CREDIT_NOTE, InvoiceType.DEBIT_NOTE)
+        and payload.original_invoice_id is None
+    ):
+        raise InvalidVoucherError(
+            "Credit/Debit Note must reference original_invoice_id (CGST Sec 34, Rule 53(1A))."
+        )
+    if payload.original_invoice_id is not None:
+        orig = await db.get(Invoice, payload.original_invoice_id)
+        if orig is None or orig.company_id != company.id:
+            raise ResourceNotFoundError(
+                f"Original invoice id={payload.original_invoice_id} not found."
+            )
+        if orig.status != InvoiceStatus.POSTED.value:
+            raise InvalidVoucherError(
+                "Original invoice referenced by Credit/Debit Note must be POSTED."
+            )
+        if (
+            payload.invoice_type == InvoiceType.CREDIT_NOTE
+            and orig.invoice_type != InvoiceType.SALES.value
+        ):
+            raise InvalidVoucherError(
+                "Credit Note original_invoice_id must reference a POSTED SALES invoice."
+            )
+        if (
+            payload.invoice_type == InvoiceType.DEBIT_NOTE
+            and orig.invoice_type != InvoiceType.PURCHASE.value
+        ):
+            raise InvalidVoucherError(
+                "Debit Note original_invoice_id must reference a POSTED PURCHASE invoice."
+            )
+        if orig.party_ledger_id != party.id:
+            raise InvalidVoucherError(
+                "Credit/Debit Note party must match the original invoice party."
+            )
+
+    is_inward = payload.invoice_type in (
+        InvoiceType.PURCHASE,
+        InvoiceType.DEBIT_NOTE,
+    )
+    if is_inward and payload.supply_type in (
+        SupplyType.EXPORT_LUT,
+        SupplyType.EXPORT_WPAY,
+    ):
+        raise InvalidVoucherError(
+            f"{payload.supply_type.value} is only valid for outward supplies (SALES / CREDIT_NOTE)."
+        )
+    orig_lines: list[InvoiceLine] = []
+    if orig is not None:
+        if payload.invoice_date < orig.invoice_date:
+            raise InvalidVoucherError(
+                f"{payload.invoice_type.value} date ({payload.invoice_date.isoformat()}) "
+                f"cannot precede original invoice date ({orig.invoice_date.isoformat()})."
+            )
+        orig_lines = list(
+            (
+                await db.execute(
+                    select(InvoiceLine).where(InvoiceLine.invoice_id == orig.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    party_state = party.party_state_code or (
+        party.party_gstin[:2] if party.party_gstin else None
+    )
+    explicit_pos = (
+        payload.place_of_supply.strip()
+        if payload.place_of_supply and payload.place_of_supply.strip()
+        else None
+    )
+
+    if orig is not None:
+        if (
+            payload.supply_type.value != orig.supply_type
+            or bool(payload.is_rcm) != bool(orig.is_rcm)
+        ):
+            raise InvalidVoucherError(
+                "Credit/Debit Note must keep the original invoice supply_type and is_rcm."
+            )
+        if explicit_pos is not None and explicit_pos != orig.place_of_supply:
+            raise InvalidVoucherError(
+                "Credit/Debit Note place_of_supply must match the original invoice."
+            )
+        origin_state, pos = orig.origin_state_code, orig.place_of_supply
+    elif is_inward:
+        origin_state = party_state or company.state_code
+        pos = explicit_pos or company.state_code
+    else:
+        origin_state = company.state_code
+        pos = explicit_pos or (
+            "96"
+            if payload.supply_type in (SupplyType.EXPORT_LUT, SupplyType.EXPORT_WPAY)
+            else (party_state or company.state_code)
+        )
+    if pos not in VALID_POS_CODES:
+        raise InvalidVoucherError(f"Invalid place_of_supply '{pos}'.")
+
+    due_date = payload.due_date
+    if due_date is None and party.credit_days > 0:
+        due_date = payload.invoice_date + timedelta(days=party.credit_days)
+
+    default_godown = (
+        await db.execute(
+            select(Godown)
+            .where(Godown.company_id == company.id, Godown.is_active.is_(True))
+            .order_by(Godown.is_default.desc(), Godown.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    item_ids = {ln.item_id for ln in payload.lines if ln.item_id is not None}
+    items_by_id: dict[int, InventoryItem] = {}
+    if item_ids:
+        item_rows = (
+            await db.execute(
+                select(InventoryItem)
+                .options(
+                    selectinload(InventoryItem.unit),
+                    selectinload(InventoryItem.hsn_sac),
+                    selectinload(InventoryItem.default_tax_slab),
+                )
+                .where(
+                    InventoryItem.company_id == company.id,
+                    InventoryItem.is_active.is_(True),
+                    InventoryItem.id.in_(item_ids),
+                )
+            )
+        ).scalars().all()
+        items_by_id = {i.id: i for i in item_rows}
+
+    godown_ids = {ln.godown_id for ln in payload.lines if ln.godown_id is not None}
+    godowns_by_id: dict[int, Godown] = {}
+    if godown_ids:
+        g_rows = (
+            await db.execute(
+                select(Godown).where(
+                    Godown.company_id == company.id,
+                    Godown.is_active.is_(True),
+                    Godown.id.in_(godown_ids),
+                )
+            )
+        ).scalars().all()
+        godowns_by_id = {g.id: g for g in g_rows}
+
+    slab_ids = {
+        ln.tax_slab_id for ln in payload.lines if ln.tax_slab_id is not None
+    }
+    slabs_by_id: dict[int, GstTaxSlab] = {}
+    if slab_ids:
+        s_rows = (
+            await db.execute(
+                select(GstTaxSlab).where(
+                    GstTaxSlab.company_id == company.id,
+                    GstTaxSlab.id.in_(slab_ids),
+                )
+            )
+        ).scalars().all()
+        slabs_by_id = {s.id: s for s in s_rows}
+
+    acct_ledger_ids = {
+        ln.account_ledger_id
+        for ln in payload.lines
+        if ln.account_ledger_id is not None
+    }
+    if acct_ledger_ids:
+        found_lids = set(
+            (
+                await db.execute(
+                    select(Ledger.id).where(
+                        Ledger.company_id == company.id,
+                        Ledger.is_active.is_(True),
+                        Ledger.id.in_(acct_ledger_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        missing_lids = acct_ledger_ids - found_lids
+        if missing_lids:
+            raise ResourceNotFoundError(
+                f"Account ledger(s) not found or inactive: {sorted(missing_lids)}"
+            )
+
+    unit_ids = {ln.unit_id for ln in payload.lines if ln.unit_id is not None}
+    units_by_id: dict[int, UnitOfMeasure] = {}
+    if unit_ids:
+        u_rows = (
+            await db.execute(
+                select(UnitOfMeasure).where(
+                    UnitOfMeasure.company_id == company.id,
+                    UnitOfMeasure.id.in_(unit_ids),
+                )
+            )
+        ).scalars().all()
+        units_by_id = {u.id: u for u in u_rows}
+
+    calc_inputs: list[GstLineInput] = []
+    resolved_meta: list[dict] = []
+
+    for idx, ln_in in enumerate(payload.lines, start=1):
+        item: InventoryItem | None = None
+        if ln_in.item_id is not None:
+            item = items_by_id.get(ln_in.item_id)
+            if item is None:
+                raise ResourceNotFoundError(
+                    f"Line #{idx}: InventoryItem id={ln_in.item_id} not found or inactive."
+                )
+
+        eff_godown_id: int | None = None
+        if item is not None and item.item_type == ItemType.GOODS.value:
+            if ln_in.godown_id is not None:
+                gd = godowns_by_id.get(ln_in.godown_id)
+                if gd is None:
+                    raise ResourceNotFoundError(
+                        f"Line #{idx}: Godown id={ln_in.godown_id} not found or inactive."
+                    )
+            elif payload.invoice_type == InvoiceType.DEBIT_NOTE and orig is not None:
+                matched_gids = {
+                    ol.godown_id
+                    for ol in orig_lines
+                    if ol.item_id == item.id and ol.godown_id is not None
+                }
+                if len(matched_gids) > 1:
+                    raise InvalidVoucherError(
+                        f"Line #{idx} ({item.sku}): original Purchase has multiple godowns; "
+                        "specify godown_id on Debit Note line."
+                    )
+                if len(matched_gids) == 1:
+                    only_gid = next(iter(matched_gids))
+                    gd = godowns_by_id.get(only_gid) or await db.get(
+                        Godown, only_gid
+                    )
+                    if gd is None or gd.company_id != company.id or not gd.is_active:
+                        raise ResourceNotFoundError(
+                            f"Line #{idx}: Original purchase Godown id={only_gid} not found or inactive."
+                        )
+                elif default_godown is not None:
+                    gd = default_godown
+                else:
+                    raise InvalidVoucherError(
+                        f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
+                    )
+            elif default_godown is not None:
+                gd = default_godown
+            else:
+                raise InvalidVoucherError(
+                    f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
+                )
+            if gd.state_code and gd.state_code.strip() != company.state_code:
+                raise InvalidVoucherError(
+                    f"Line #{idx}: Godown '{gd.code}' state '{gd.state_code}' differs from company "
+                    f"state '{company.state_code}'; multi-GSTIN branches require separate registrations."
+                )
+            eff_godown_id = gd.id
+
+        slab: GstTaxSlab | None = None
+        if ln_in.tax_slab_id is not None:
+            slab = slabs_by_id.get(ln_in.tax_slab_id)
+            if slab is None:
+                raise ResourceNotFoundError(
+                    f"Line #{idx}: GstTaxSlab id={ln_in.tax_slab_id} not found."
+                )
+        elif item is not None and item.default_tax_slab is not None:
+            slab = item.default_tax_slab
+
+        desc = (
+            ln_in.description.strip()
+            if ln_in.description and ln_in.description.strip()
+            else (item.name if item else "")
+        )
+        if not desc:
+            raise InvalidVoucherError(f"Line #{idx}: description is required.")
+
+        hsn_code = (
+            ln_in.hsn_sac_code.strip().upper()
+            if ln_in.hsn_sac_code and ln_in.hsn_sac_code.strip()
+            else (item.hsn_sac.code if item and item.hsn_sac else None)
+        )
+        is_sac_line = bool(hsn_code and hsn_code.startswith("99"))
+
+        line_unit: UnitOfMeasure | None = None
+        if ln_in.unit_id is not None:
+            line_unit = units_by_id.get(ln_in.unit_id)
+            if line_unit is None:
+                raise ResourceNotFoundError(
+                    f"Line #{idx}: UnitOfMeasure id={ln_in.unit_id} not found."
+                )
+
+        eff_unit_id: int | None = None
+        if item is not None and item.item_type == ItemType.SERVICE.value:
+            if line_unit is not None and line_unit.uqc_code != "NA":
+                raise AccountingError(
+                    f"Line #{idx}: SERVICE item '{item.sku}' requires NA unit.",
+                    status_code=422,
+                    error_code="INCOMPATIBLE_UNIT",
+                )
+            eff_unit_id = line_unit.id if line_unit is not None else item.unit_id
+            if ln_in.uqc_code and ln_in.uqc_code.strip():
+                uqc = validate_uqc_code(ln_in.uqc_code, is_service=True)
+            else:
+                uqc = "NA"
+        elif item is not None:
+            if line_unit is not None:
+                if (
+                    line_unit.id != item.unit_id
+                    and line_unit.base_unit_id != item.unit_id
+                ):
+                    raise AccountingError(
+                        f"Line #{idx}: Unit '{line_unit.symbol}' ({line_unit.uqc_code}) is not "
+                        f"compatible with item '{item.sku}' base unit '{item.unit.symbol}'.",
+                        status_code=422,
+                        error_code="INCOMPATIBLE_UNIT",
+                    )
+                eff_unit_id = line_unit.id
+                raw_uqc = (
+                    ln_in.uqc_code.strip()
+                    if ln_in.uqc_code and ln_in.uqc_code.strip()
+                    else line_unit.uqc_code
+                )
+            else:
+                eff_unit_id = item.unit_id
+                raw_uqc = (
+                    ln_in.uqc_code.strip()
+                    if ln_in.uqc_code and ln_in.uqc_code.strip()
+                    else item.unit.uqc_code
+                )
+            uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
+        else:
+            if line_unit is not None and is_sac_line and line_unit.uqc_code != "NA":
+                raise AccountingError(
+                    f"Line #{idx}: Services / SAC codes must use UQC 'NA', got '{line_unit.uqc_code}'.",
+                    status_code=422,
+                    error_code="INVALID_UQC_FOR_SERVICE",
+                )
+            eff_unit_id = line_unit.id if line_unit is not None else None
+            raw_uqc = (
+                ln_in.uqc_code.strip()
+                if ln_in.uqc_code and ln_in.uqc_code.strip()
+                else (
+                    line_unit.uqc_code
+                    if line_unit is not None
+                    else ("NA" if is_sac_line else "NOS")
+                )
+            )
+            uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
+
+        calc_inputs.append(
+            GstLineInput(
+                quantity=ln_in.quantity,
+                unit_price=ln_in.unit_price,
+                discount_pct=ln_in.discount_pct,
+                discount_amount=ln_in.discount_amount,
+                slab_cgst_rate=slab.cgst_rate if slab else ZERO,
+                slab_sgst_rate=slab.sgst_rate if slab else ZERO,
+                slab_igst_rate=slab.igst_rate if slab else ZERO,
+                slab_cess_rate=slab.cess_rate if slab else ZERO,
+                hsn_sac_code=hsn_code,
+                uqc_code=uqc,
+            )
+        )
+        resolved_meta.append(
+            {
+                "line_no": idx,
+                "item_id": item.id if item else None,
+                "godown_id": eff_godown_id,
+                "account_ledger_id": ln_in.account_ledger_id,
+                "description": desc,
+                "hsn_sac_code": hsn_code,
+                "unit_id": eff_unit_id,
+                "uqc_code": uqc,
+                "tax_slab_id": slab.id if slab else None,
+                "is_itc_eligible": (
+                    bool(payload.is_itc_eligible and ln_in.is_itc_eligible)
+                    if payload.invoice_type
+                    in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
+                    else True
+                ),
+                "batch_ref": ln_in.batch_ref.strip() if ln_in.batch_ref else None,
+                "expiry_date": ln_in.expiry_date,
+            }
+        )
+
+    if payload.tds_section_id is not None:
+        if payload.invoice_type != InvoiceType.PURCHASE:
+            raise InvalidVoucherError(
+                "tds_section_id is only allowed on PURCHASE invoices."
+            )
+        tds_sec = (
+            await db.execute(
+                select(TdsSection).where(
+                    TdsSection.id == payload.tds_section_id,
+                    TdsSection.company_id == company.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if tds_sec is None:
+            raise ResourceNotFoundError(
+                f"TDS section id={payload.tds_section_id} not found."
+            )
+
+    gst_res = calculate_gst_invoice(
+        lines=calc_inputs,
+        origin_state_code=origin_state,
+        place_of_supply=pos,
+        supply_type=payload.supply_type.value,
+        is_rcm=payload.is_rcm,
+        enable_round_off=payload.enable_round_off,
+    )
+
+    orm_lines = [
+        InvoiceLine(
+            line_no=meta["line_no"],
+            item_id=meta["item_id"],
+            godown_id=meta["godown_id"],
+            account_ledger_id=meta["account_ledger_id"],
+            description=meta["description"],
+            hsn_sac_code=meta["hsn_sac_code"],
+            unit_id=meta["unit_id"],
+            uqc_code=meta["uqc_code"],
+            quantity=calc.quantity,
+            unit_price=calc.unit_price,
+            discount_pct=calc.discount_pct,
+            discount_amount=calc.discount_amount,
+            taxable_amount=calc.taxable_amount,
+            tax_slab_id=meta["tax_slab_id"],
+            cgst_rate=calc.cgst_rate,
+            sgst_rate=calc.sgst_rate,
+            igst_rate=calc.igst_rate,
+            cess_rate=calc.cess_rate,
+            cgst_amount=calc.cgst_amount,
+            sgst_amount=calc.sgst_amount,
+            igst_amount=calc.igst_amount,
+            cess_amount=calc.cess_amount,
+            line_total=calc.line_total,
+            line_cogs=ZERO,
+            is_itc_eligible=meta["is_itc_eligible"],
+            batch_ref=meta["batch_ref"],
+            expiry_date=meta["expiry_date"],
+        )
+        for meta, calc in zip(resolved_meta, gst_res.lines, strict=True)
+    ]
+
+    return party, origin_state, pos, due_date, gst_res, orm_lines
+
+
 async def create_invoice(
     db: AsyncSession,
     payload: InvoiceCreate,
@@ -1383,422 +1932,8 @@ async def create_invoice(
             )
         _assert_period_open(fy, payload.invoice_date)
 
-        party = await db.get(Ledger, payload.party_ledger_id)
-        if party is None or party.company_id != company.id or not party.is_active:
-            raise ResourceNotFoundError(
-                f"Party ledger id={payload.party_ledger_id} not found or inactive."
-            )
-
-        orig: Invoice | None = None
-        if (
-            payload.invoice_type in (InvoiceType.CREDIT_NOTE, InvoiceType.DEBIT_NOTE)
-            and payload.original_invoice_id is None
-        ):
-            raise InvalidVoucherError(
-                "Credit/Debit Note must reference original_invoice_id (CGST Sec 34, Rule 53(1A))."
-            )
-        if payload.original_invoice_id is not None:
-            orig = await db.get(Invoice, payload.original_invoice_id)
-            if orig is None or orig.company_id != company.id:
-                raise ResourceNotFoundError(
-                    f"Original invoice id={payload.original_invoice_id} not found."
-                )
-            if orig.status != InvoiceStatus.POSTED.value:
-                raise InvalidVoucherError(
-                    "Original invoice referenced by Credit/Debit Note must be POSTED."
-                )
-            if (
-                payload.invoice_type == InvoiceType.CREDIT_NOTE
-                and orig.invoice_type != InvoiceType.SALES.value
-            ):
-                raise InvalidVoucherError(
-                    "Credit Note original_invoice_id must reference a POSTED SALES invoice."
-                )
-            if (
-                payload.invoice_type == InvoiceType.DEBIT_NOTE
-                and orig.invoice_type != InvoiceType.PURCHASE.value
-            ):
-                raise InvalidVoucherError(
-                    "Debit Note original_invoice_id must reference a POSTED PURCHASE invoice."
-                )
-            if orig.party_ledger_id != party.id:
-                raise InvalidVoucherError(
-                    "Credit/Debit Note party must match the original invoice party."
-                )
-
-        is_inward = payload.invoice_type in (
-            InvoiceType.PURCHASE,
-            InvoiceType.DEBIT_NOTE,
-        )
-        if is_inward and payload.supply_type in (
-            SupplyType.EXPORT_LUT,
-            SupplyType.EXPORT_WPAY,
-        ):
-            raise InvalidVoucherError(
-                f"{payload.supply_type.value} is only valid for outward supplies (SALES / CREDIT_NOTE)."
-            )
-        orig_lines: list[InvoiceLine] = []
-        if orig is not None:
-            if payload.invoice_date < orig.invoice_date:
-                raise InvalidVoucherError(
-                    f"{payload.invoice_type.value} date ({payload.invoice_date.isoformat()}) "
-                    f"cannot precede original invoice date ({orig.invoice_date.isoformat()})."
-                )
-            orig_lines = list(
-                (
-                    await db.execute(
-                        select(InvoiceLine).where(InvoiceLine.invoice_id == orig.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        party_state = party.party_state_code or (
-            party.party_gstin[:2] if party.party_gstin else None
-        )
-        explicit_pos = (
-            payload.place_of_supply.strip()
-            if payload.place_of_supply and payload.place_of_supply.strip()
-            else None
-        )
-
-        if orig is not None:
-            if (
-                payload.supply_type.value != orig.supply_type
-                or bool(payload.is_rcm) != bool(orig.is_rcm)
-            ):
-                raise InvalidVoucherError(
-                    "Credit/Debit Note must keep the original invoice supply_type and is_rcm."
-                )
-            if explicit_pos is not None and explicit_pos != orig.place_of_supply:
-                raise InvalidVoucherError(
-                    "Credit/Debit Note place_of_supply must match the original invoice."
-                )
-            origin_state, pos = orig.origin_state_code, orig.place_of_supply
-        elif is_inward:
-            origin_state = party_state or company.state_code
-            pos = explicit_pos or company.state_code
-        else:
-            origin_state = company.state_code
-            pos = explicit_pos or (
-                "96"
-                if payload.supply_type in (SupplyType.EXPORT_LUT, SupplyType.EXPORT_WPAY)
-                else (party_state or company.state_code)
-            )
-        if pos not in VALID_POS_CODES:
-            raise InvalidVoucherError(f"Invalid place_of_supply '{pos}'.")
-
-        due_date = payload.due_date
-        if due_date is None and party.credit_days > 0:
-            due_date = payload.invoice_date + timedelta(days=party.credit_days)
-
-        default_godown = (
-            await db.execute(
-                select(Godown)
-                .where(Godown.company_id == company.id, Godown.is_active.is_(True))
-                .order_by(Godown.is_default.desc(), Godown.id.asc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-        item_ids = {ln.item_id for ln in payload.lines if ln.item_id is not None}
-        items_by_id: dict[int, InventoryItem] = {}
-        if item_ids:
-            item_rows = (
-                await db.execute(
-                    select(InventoryItem)
-                    .options(
-                        selectinload(InventoryItem.unit),
-                        selectinload(InventoryItem.hsn_sac),
-                        selectinload(InventoryItem.default_tax_slab),
-                    )
-                    .where(
-                        InventoryItem.company_id == company.id,
-                        InventoryItem.is_active.is_(True),
-                        InventoryItem.id.in_(item_ids),
-                    )
-                )
-            ).scalars().all()
-            items_by_id = {i.id: i for i in item_rows}
-
-        godown_ids = {ln.godown_id for ln in payload.lines if ln.godown_id is not None}
-        godowns_by_id: dict[int, Godown] = {}
-        if godown_ids:
-            g_rows = (
-                await db.execute(
-                    select(Godown).where(
-                        Godown.company_id == company.id,
-                        Godown.is_active.is_(True),
-                        Godown.id.in_(godown_ids),
-                    )
-                )
-            ).scalars().all()
-            godowns_by_id = {g.id: g for g in g_rows}
-
-        slab_ids = {
-            ln.tax_slab_id for ln in payload.lines if ln.tax_slab_id is not None
-        }
-        slabs_by_id: dict[int, GstTaxSlab] = {}
-        if slab_ids:
-            s_rows = (
-                await db.execute(
-                    select(GstTaxSlab).where(
-                        GstTaxSlab.company_id == company.id,
-                        GstTaxSlab.id.in_(slab_ids),
-                    )
-                )
-            ).scalars().all()
-            slabs_by_id = {s.id: s for s in s_rows}
-
-        acct_ledger_ids = {
-            ln.account_ledger_id
-            for ln in payload.lines
-            if ln.account_ledger_id is not None
-        }
-        if acct_ledger_ids:
-            found_lids = set(
-                (
-                    await db.execute(
-                        select(Ledger.id).where(
-                            Ledger.company_id == company.id,
-                            Ledger.is_active.is_(True),
-                            Ledger.id.in_(acct_ledger_ids),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            missing_lids = acct_ledger_ids - found_lids
-            if missing_lids:
-                raise ResourceNotFoundError(
-                    f"Account ledger(s) not found or inactive: {sorted(missing_lids)}"
-                )
-
-        unit_ids = {ln.unit_id for ln in payload.lines if ln.unit_id is not None}
-        units_by_id: dict[int, UnitOfMeasure] = {}
-        if unit_ids:
-            u_rows = (
-                await db.execute(
-                    select(UnitOfMeasure).where(
-                        UnitOfMeasure.company_id == company.id,
-                        UnitOfMeasure.id.in_(unit_ids),
-                    )
-                )
-            ).scalars().all()
-            units_by_id = {u.id: u for u in u_rows}
-
-        calc_inputs: list[GstLineInput] = []
-        resolved_meta: list[dict] = []
-
-        for idx, ln_in in enumerate(payload.lines, start=1):
-            item: InventoryItem | None = None
-            if ln_in.item_id is not None:
-                item = items_by_id.get(ln_in.item_id)
-                if item is None:
-                    raise ResourceNotFoundError(
-                        f"Line #{idx}: InventoryItem id={ln_in.item_id} not found or inactive."
-                    )
-
-            eff_godown_id: int | None = None
-            if item is not None and item.item_type == ItemType.GOODS.value:
-                if ln_in.godown_id is not None:
-                    gd = godowns_by_id.get(ln_in.godown_id)
-                    if gd is None:
-                        raise ResourceNotFoundError(
-                            f"Line #{idx}: Godown id={ln_in.godown_id} not found or inactive."
-                        )
-                elif payload.invoice_type == InvoiceType.DEBIT_NOTE and orig is not None:
-                    matched_gids = {
-                        ol.godown_id
-                        for ol in orig_lines
-                        if ol.item_id == item.id and ol.godown_id is not None
-                    }
-                    if len(matched_gids) > 1:
-                        raise InvalidVoucherError(
-                            f"Line #{idx} ({item.sku}): original Purchase has multiple godowns; "
-                            "specify godown_id on Debit Note line."
-                        )
-                    if len(matched_gids) == 1:
-                        only_gid = next(iter(matched_gids))
-                        gd = godowns_by_id.get(only_gid) or await db.get(
-                            Godown, only_gid
-                        )
-                        if gd is None or gd.company_id != company.id or not gd.is_active:
-                            raise ResourceNotFoundError(
-                                f"Line #{idx}: Original purchase Godown id={only_gid} not found or inactive."
-                            )
-                    elif default_godown is not None:
-                        gd = default_godown
-                    else:
-                        raise InvalidVoucherError(
-                            f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
-                        )
-                elif default_godown is not None:
-                    gd = default_godown
-                else:
-                    raise InvalidVoucherError(
-                        f"Line #{idx}: godown_id is required for GOODS item '{item.sku}'."
-                    )
-                if gd.state_code and gd.state_code.strip() != company.state_code:
-                    raise InvalidVoucherError(
-                        f"Line #{idx}: Godown '{gd.code}' state '{gd.state_code}' differs from company "
-                        f"state '{company.state_code}'; multi-GSTIN branches require separate registrations."
-                    )
-                eff_godown_id = gd.id
-
-            slab: GstTaxSlab | None = None
-            if ln_in.tax_slab_id is not None:
-                slab = slabs_by_id.get(ln_in.tax_slab_id)
-                if slab is None:
-                    raise ResourceNotFoundError(
-                        f"Line #{idx}: GstTaxSlab id={ln_in.tax_slab_id} not found."
-                    )
-            elif item is not None and item.default_tax_slab is not None:
-                slab = item.default_tax_slab
-
-            desc = (
-                ln_in.description.strip()
-                if ln_in.description and ln_in.description.strip()
-                else (item.name if item else "")
-            )
-            if not desc:
-                raise InvalidVoucherError(f"Line #{idx}: description is required.")
-
-            hsn_code = (
-                ln_in.hsn_sac_code.strip().upper()
-                if ln_in.hsn_sac_code and ln_in.hsn_sac_code.strip()
-                else (item.hsn_sac.code if item and item.hsn_sac else None)
-            )
-            is_sac_line = bool(hsn_code and hsn_code.startswith("99"))
-
-            line_unit: UnitOfMeasure | None = None
-            if ln_in.unit_id is not None:
-                line_unit = units_by_id.get(ln_in.unit_id)
-                if line_unit is None:
-                    raise ResourceNotFoundError(
-                        f"Line #{idx}: UnitOfMeasure id={ln_in.unit_id} not found."
-                    )
-
-            eff_unit_id: int | None = None
-            if item is not None and item.item_type == ItemType.SERVICE.value:
-                if line_unit is not None and line_unit.uqc_code != "NA":
-                    raise AccountingError(
-                        f"Line #{idx}: SERVICE item '{item.sku}' requires NA unit.",
-                        status_code=422,
-                        error_code="INCOMPATIBLE_UNIT",
-                    )
-                eff_unit_id = line_unit.id if line_unit is not None else item.unit_id
-                if ln_in.uqc_code and ln_in.uqc_code.strip():
-                    uqc = validate_uqc_code(ln_in.uqc_code, is_service=True)
-                else:
-                    uqc = "NA"
-            elif item is not None:
-                if line_unit is not None:
-                    if (
-                        line_unit.id != item.unit_id
-                        and line_unit.base_unit_id != item.unit_id
-                    ):
-                        raise AccountingError(
-                            f"Line #{idx}: Unit '{line_unit.symbol}' ({line_unit.uqc_code}) is not "
-                            f"compatible with item '{item.sku}' base unit '{item.unit.symbol}'.",
-                            status_code=422,
-                            error_code="INCOMPATIBLE_UNIT",
-                        )
-                    eff_unit_id = line_unit.id
-                    raw_uqc = (
-                        ln_in.uqc_code.strip()
-                        if ln_in.uqc_code and ln_in.uqc_code.strip()
-                        else line_unit.uqc_code
-                    )
-                else:
-                    eff_unit_id = item.unit_id
-                    raw_uqc = (
-                        ln_in.uqc_code.strip()
-                        if ln_in.uqc_code and ln_in.uqc_code.strip()
-                        else item.unit.uqc_code
-                    )
-                uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
-            else:
-                if line_unit is not None and is_sac_line and line_unit.uqc_code != "NA":
-                    raise AccountingError(
-                        f"Line #{idx}: Services / SAC codes must use UQC 'NA', got '{line_unit.uqc_code}'.",
-                        status_code=422,
-                        error_code="INVALID_UQC_FOR_SERVICE",
-                    )
-                eff_unit_id = line_unit.id if line_unit is not None else None
-                raw_uqc = (
-                    ln_in.uqc_code.strip()
-                    if ln_in.uqc_code and ln_in.uqc_code.strip()
-                    else (
-                        line_unit.uqc_code
-                        if line_unit is not None
-                        else ("NA" if is_sac_line else "NOS")
-                    )
-                )
-                uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
-
-            calc_inputs.append(
-                GstLineInput(
-                    quantity=ln_in.quantity,
-                    unit_price=ln_in.unit_price,
-                    discount_pct=ln_in.discount_pct,
-                    discount_amount=ln_in.discount_amount,
-                    slab_cgst_rate=slab.cgst_rate if slab else ZERO,
-                    slab_sgst_rate=slab.sgst_rate if slab else ZERO,
-                    slab_igst_rate=slab.igst_rate if slab else ZERO,
-                    slab_cess_rate=slab.cess_rate if slab else ZERO,
-                    hsn_sac_code=hsn_code,
-                    uqc_code=uqc,
-                )
-            )
-            resolved_meta.append(
-                {
-                    "line_no": idx,
-                    "item_id": item.id if item else None,
-                    "godown_id": eff_godown_id,
-                    "account_ledger_id": ln_in.account_ledger_id,
-                    "description": desc,
-                    "hsn_sac_code": hsn_code,
-                    "unit_id": eff_unit_id,
-                    "uqc_code": uqc,
-                    "tax_slab_id": slab.id if slab else None,
-                    "is_itc_eligible": (
-                        bool(payload.is_itc_eligible and ln_in.is_itc_eligible)
-                        if payload.invoice_type
-                        in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
-                        else True
-                    ),
-                    "batch_ref": ln_in.batch_ref.strip() if ln_in.batch_ref else None,
-                    "expiry_date": ln_in.expiry_date,
-                }
-            )
-
-        if payload.tds_section_id is not None:
-            if payload.invoice_type != InvoiceType.PURCHASE:
-                raise InvalidVoucherError(
-                    "tds_section_id is only allowed on PURCHASE invoices."
-                )
-            tds_sec = (
-                await db.execute(
-                    select(TdsSection).where(
-                        TdsSection.id == payload.tds_section_id,
-                        TdsSection.company_id == company.id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if tds_sec is None:
-                raise ResourceNotFoundError(
-                    f"TDS section id={payload.tds_section_id} not found."
-                )
-
-        gst_res = calculate_gst_invoice(
-            lines=calc_inputs,
-            origin_state_code=origin_state,
-            place_of_supply=pos,
-            supply_type=payload.supply_type.value,
-            is_rcm=payload.is_rcm,
-            enable_round_off=payload.enable_round_off,
+        party, origin_state, pos, due_date, gst_res, orm_lines = (
+            await _prepare_invoice_payload(db, company=company, payload=payload)
         )
 
         invoice_number = await _next_invoice_number(
@@ -1808,39 +1943,6 @@ async def create_invoice(
             raise InvalidVoucherError(
                 f"Invoice number '{invoice_number}' exceeds 16 chars (CGST Rule 46(b))."
             )
-
-        orm_lines = [
-            InvoiceLine(
-                line_no=meta["line_no"],
-                item_id=meta["item_id"],
-                godown_id=meta["godown_id"],
-                account_ledger_id=meta["account_ledger_id"],
-                description=meta["description"],
-                hsn_sac_code=meta["hsn_sac_code"],
-                unit_id=meta["unit_id"],
-                uqc_code=meta["uqc_code"],
-                quantity=calc.quantity,
-                unit_price=calc.unit_price,
-                discount_pct=calc.discount_pct,
-                discount_amount=calc.discount_amount,
-                taxable_amount=calc.taxable_amount,
-                tax_slab_id=meta["tax_slab_id"],
-                cgst_rate=calc.cgst_rate,
-                sgst_rate=calc.sgst_rate,
-                igst_rate=calc.igst_rate,
-                cess_rate=calc.cess_rate,
-                cgst_amount=calc.cgst_amount,
-                sgst_amount=calc.sgst_amount,
-                igst_amount=calc.igst_amount,
-                cess_amount=calc.cess_amount,
-                line_total=calc.line_total,
-                line_cogs=ZERO,
-                is_itc_eligible=meta["is_itc_eligible"],
-                batch_ref=meta["batch_ref"],
-                expiry_date=meta["expiry_date"],
-            )
-            for meta, calc in zip(resolved_meta, gst_res.lines, strict=True)
-        ]
 
         invoice = Invoice(
             company_id=company.id,
@@ -1885,6 +1987,7 @@ async def create_invoice(
             grand_total=gst_res.grand_total,
             total_cogs=ZERO,
             status=InvoiceStatus.DRAFT.value,
+            version_seq=1,
             narration=payload.narration.strip(),
             lines=orm_lines,
         )
@@ -1894,6 +1997,22 @@ async def create_invoice(
             await _post_invoice_internal(db, company=company, fy=fy, invoice=invoice)
         invoice_pk = invoice.id
         company_pk = company.id
+
+        loaded_for_audit, _comp_a, _prt_a = await _load_invoice_detail(
+            db, company_pk, invoice_pk
+        )
+        await record_audit_event(
+            db,
+            company_id=company_pk,
+            entity_type=AuditEntityType.INVOICE.value,
+            entity_id=invoice_pk,
+            entity_ref=loaded_for_audit.invoice_number,
+            action_type=AuditActionType.CREATE.value,
+            before_snapshot=None,
+            after_snapshot=_invoice_audit_snapshot(loaded_for_audit),
+            effective_date=loaded_for_audit.invoice_date,
+            version_seq=1,
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -1984,6 +2103,7 @@ async def list_invoices(
             grand_total=quantize_money(inv.grand_total),
             total_cogs=quantize_money(inv.total_cogs),
             status=InvoiceStatus(inv.status),
+            version_seq=int(getattr(inv, "version_seq", 1) or 1),
             created_at=inv.created_at,
         )
         for inv in rows
@@ -2023,6 +2143,7 @@ async def update_invoice(
                 f"Invoice {invoice.invoice_number} is CANCELLED and cannot be edited."
             )
 
+        before_snap = _invoice_audit_snapshot(invoice)
         if payload.due_date is not None:
             invoice.due_date = payload.due_date
         if payload.narration is not None:
@@ -2046,9 +2167,286 @@ async def update_invoice(
                 "Financial/tax flags on a POSTED invoice cannot be edited directly; cancel and re-post."
             )
 
+        invoice.version_seq = int(invoice.version_seq) + 1
         invoice_pk = invoice.id
         company_pk = company.id
+        await db.flush()
+        loaded_a, _ca, _pa = await _load_invoice_detail(db, company_pk, invoice_pk)
+        await record_audit_event(
+            db,
+            company_id=company_pk,
+            entity_type=AuditEntityType.INVOICE.value,
+            entity_id=invoice_pk,
+            entity_ref=loaded_a.invoice_number,
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=before_snap,
+            after_snapshot=_invoice_audit_snapshot(loaded_a),
+            effective_date=loaded_a.invoice_date,
+            version_seq=int(loaded_a.version_seq),
+        )
         await db.commit()
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Ledger is busy with another posting; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    loaded, comp, prt = await _load_invoice_detail(db, company_pk, invoice_pk)
+    return _serialize_invoice_detail(loaded, comp, prt)
+
+
+async def edit_invoice(
+    db: AsyncSession,
+    invoice_id: int,
+    payload: InvoiceEditRequest,
+    *,
+    company_id: int | None = None,
+) -> InvoiceDetailRead:
+    await begin_write_transaction(db)
+    fy: FiscalYear | None = None
+    inv_number = ""
+    try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        invoice, comp, _party = await _load_invoice_detail(db, company.id, invoice_id)
+        inv_number = invoice.invoice_number
+
+        # 1. Optimistic lock guard
+        if int(invoice.version_seq) != int(payload.expected_version_seq):
+            raise AccountingError(
+                "Invoice was modified elsewhere; reload and retry.",
+                status_code=409,
+                error_code="OPTIMISTIC_LOCK_CONFLICT",
+                details={
+                    "expected_version_seq": payload.expected_version_seq,
+                    "current_version_seq": int(invoice.version_seq),
+                },
+            )
+
+        # 2. Cancelled invoice guard
+        if invoice.status == InvoiceStatus.CANCELLED.value:
+            raise InvalidVoucherError(
+                f"Invoice {invoice.invoice_number} is CANCELLED and cannot be edited."
+            )
+
+        if payload.invoice_type.value != invoice.invoice_type:
+            raise InvalidVoucherError(
+                f"Cannot change document type from {invoice.invoice_type} to {payload.invoice_type.value}."
+            )
+
+        if (
+            invoice.status == InvoiceStatus.POSTED.value
+            and payload.status == InvoiceStatus.DRAFT
+        ):
+            raise InvalidVoucherError("A POSTED invoice cannot be reverted to DRAFT.")
+
+        if invoice.status == InvoiceStatus.POSTED.value and (
+            not payload.edit_reason or len(payload.edit_reason.strip()) < 3
+        ):
+            raise InvalidVoucherError(
+                "edit_reason (minimum 3 characters) is required when editing a posted invoice."
+            )
+
+        # 3. E-Invoice IRN lock guard
+        if invoice.irn is not None:
+            raise AccountingError(
+                "IRN-registered invoices cannot be edited directly; issue a Credit/Debit Note.",
+                status_code=422,
+                error_code="IRN_LOCKED_INVOICE",
+            )
+
+        # Dependent Credit/Debit Notes lock
+        dependents = (
+            await db.execute(
+                select(Invoice.invoice_number).where(
+                    Invoice.company_id == company.id,
+                    Invoice.original_invoice_id == invoice.id,
+                    Invoice.status == InvoiceStatus.POSTED.value,
+                )
+            )
+        ).scalars().all()
+        if dependents:
+            raise InvalidVoucherError(
+                f"Edit blocked while dependent Credit/Debit Notes exist: {', '.join(dependents)}."
+            )
+
+        # 4. Fiscal Year lock guard
+        fy = await db.get(FiscalYear, invoice.fiscal_year_id)
+        if fy is None:
+            raise ResourceNotFoundError(f"FiscalYear id={invoice.fiscal_year_id} not found.")
+        _assert_period_open(fy, invoice.invoice_date)
+
+        target_fy = await _fy_for_date(db, company.id, payload.invoice_date)
+        if target_fy is None:
+            raise InvalidVoucherError(
+                f"Invoice date {payload.invoice_date.isoformat()} does not fall within any configured Fiscal Year."
+            )
+        _assert_period_open(target_fy, payload.invoice_date)
+        if target_fy.id != fy.id:
+            raise InvalidVoucherError(
+                f"Invoice date must remain inside fiscal year {fy.label}."
+            )
+
+        # 5. Bank Recon lock guard
+        if invoice.voucher is not None and invoice.voucher.lines:
+            vline_ids = [ln.id for ln in invoice.voucher.lines]
+            recon_match_id = (
+                await db.execute(
+                    select(ReconciliationMatch.id)
+                    .where(
+                        ReconciliationMatch.company_id == company.id,
+                        ReconciliationMatch.voucher_line_id.in_(vline_ids),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if recon_match_id is not None:
+                raise AccountingError(
+                    f"Invoice {invoice.invoice_number} is reconciled in Banking BRS; "
+                    "unmatch its bank reconciliation allocations before editing.",
+                    status_code=409,
+                    error_code="VOUCHER_RECONCILED",
+                )
+
+        # Capture before snapshot before any reversal/mutation
+        before_snap = _invoice_audit_snapshot(invoice)
+        was_posted = invoice.status == InvoiceStatus.POSTED.value
+
+        # Validate & prepare updated invoice lines/totals BEFORE reversing prior stock
+        party, origin_state, pos, due_date, gst_res, new_orm_lines = (
+            await _prepare_invoice_payload(db, company=comp, payload=payload)
+        )
+
+        # 6. Reverse prior stock & TDS effects (also enforces FIFO Consumed-Lot Lock -> 409)
+        if was_posted:
+            if invoice.invoice_type == InvoiceType.PURCHASE.value:
+                await cancel_tds_deduction_for_invoice(
+                    db, company_id=company.id, invoice_id=invoice.id
+                )
+
+            if invoice.invoice_type in (
+                InvoiceType.PURCHASE.value,
+                InvoiceType.CREDIT_NOTE.value,
+            ):
+                await inventory_service.reverse_inward_invoice_lots(
+                    db,
+                    company_id=company.id,
+                    invoice_id=invoice.id,
+                    reversal_date=invoice.invoice_date,
+                    voucher_id=invoice.voucher_id,
+                )
+            else:
+                await inventory_service.reverse_outward_invoice_movements(
+                    db,
+                    company_id=company.id,
+                    invoice_id=invoice.id,
+                    reversal_date=invoice.invoice_date,
+                    voucher_id=invoice.voucher_id,
+                )
+
+        # Detach nullable line-level FKs on historical stock rows before replacing invoice lines
+        await db.execute(
+            update(StockMovement)
+            .where(
+                StockMovement.company_id == company.id,
+                StockMovement.invoice_id == invoice.id,
+                StockMovement.invoice_line_id.is_not(None),
+            )
+            .values(invoice_line_id=None)
+        )
+        await db.execute(
+            update(InventoryLot)
+            .where(
+                InventoryLot.company_id == company.id,
+                InventoryLot.source_invoice_id == invoice.id,
+                InventoryLot.source_invoice_line_id.is_not(None),
+            )
+            .values(source_invoice_line_id=None)
+        )
+        await db.flush()
+
+        # Replace invoice lines atomically (unique constraint uq_invoice_lines_order)
+        invoice.lines.clear()
+        await db.flush()
+
+        invoice.invoice_date = payload.invoice_date
+        invoice.due_date = due_date
+        invoice.party_ledger_id = party.id
+        invoice.party_name_snapshot = party.name
+        invoice.party_gstin_snapshot = party.party_gstin
+        invoice.party_state_code_snapshot = party.party_state_code
+        invoice.origin_state_code = origin_state
+        invoice.place_of_supply = pos
+        invoice.supply_type = payload.supply_type.value
+        invoice.is_inter_state = gst_res.is_inter_state
+        invoice.is_rcm = payload.is_rcm
+        invoice.is_itc_eligible = (
+            bool(payload.is_itc_eligible)
+            if payload.invoice_type in (InvoiceType.PURCHASE, InvoiceType.DEBIT_NOTE)
+            else True
+        )
+        invoice.tds_section_id = payload.tds_section_id
+        invoice.tds_amount = ZERO
+        invoice.original_invoice_id = payload.original_invoice_id
+        invoice.supplier_invoice_no = (
+            payload.supplier_invoice_no.strip()
+            if payload.supplier_invoice_no and payload.supplier_invoice_no.strip()
+            else None
+        )
+        invoice.supplier_invoice_date = payload.supplier_invoice_date
+        invoice.subtotal = gst_res.subtotal
+        invoice.total_discount = gst_res.total_discount
+        invoice.taxable_total = gst_res.taxable_total
+        invoice.cgst_total = gst_res.cgst_total
+        invoice.sgst_total = gst_res.sgst_total
+        invoice.igst_total = gst_res.igst_total
+        invoice.cess_total = gst_res.cess_total
+        invoice.tax_total = gst_res.tax_total
+        invoice.round_off = gst_res.round_off
+        invoice.grand_total = gst_res.grand_total
+        invoice.total_cogs = ZERO
+        invoice.narration = payload.narration.strip()
+        invoice.version_seq = int(invoice.version_seq) + 1
+        invoice.lines = new_orm_lines
+        await db.flush()
+
+        if payload.status == InvoiceStatus.POSTED or was_posted:
+            await _post_invoice_internal(
+                db,
+                company=comp,
+                fy=fy,
+                invoice=invoice,
+                existing_voucher=invoice.voucher,
+            )
+
+        invoice_pk = invoice.id
+        company_pk = company.id
+        loaded_a, _ca, _pa = await _load_invoice_detail(db, company_pk, invoice_pk)
+        await record_audit_event(
+            db,
+            company_id=company_pk,
+            entity_type=AuditEntityType.INVOICE.value,
+            entity_id=invoice_pk,
+            entity_ref=loaded_a.invoice_number,
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=before_snap,
+            after_snapshot=_invoice_audit_snapshot(loaded_a),
+            effective_date=loaded_a.invoice_date,
+            edit_reason=payload.edit_reason.strip() if payload.edit_reason else None,
+            version_seq=int(loaded_a.version_seq),
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if fy is not None:
+            raise _map_integrity_error(exc, inv_number, fy) from exc
+        raise
     except OperationalError as exc:
         await db.rollback()
         if _is_sqlite_busy(exc):
@@ -2093,9 +2491,26 @@ async def post_draft_invoice(
                     "Original invoice referenced by Credit/Debit Note must be POSTED."
                 )
 
+        before_snap = _invoice_audit_snapshot(invoice)
         await _post_invoice_internal(db, company=comp, fy=fy, invoice=invoice)
+        invoice.version_seq = int(invoice.version_seq) + 1
         invoice_pk = invoice.id
         company_pk = company.id
+        await db.flush()
+        loaded_a, _ca, _pa = await _load_invoice_detail(db, company_pk, invoice_pk)
+        await record_audit_event(
+            db,
+            company_id=company_pk,
+            entity_type=AuditEntityType.INVOICE.value,
+            entity_id=invoice_pk,
+            entity_ref=loaded_a.invoice_number,
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=before_snap,
+            after_snapshot=_invoice_audit_snapshot(loaded_a),
+            effective_date=loaded_a.invoice_date,
+            edit_reason="Posted draft invoice",
+            version_seq=int(loaded_a.version_seq),
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -2175,11 +2590,12 @@ async def cancel_invoice(
         invoice_pk = invoice.id
         company_pk = company.id
         reason_clean = payload.reason.strip()
+        before_snap = _invoice_audit_snapshot(invoice)
         if invoice.status == InvoiceStatus.DRAFT.value:
             invoice.status = InvoiceStatus.CANCELLED.value
             invoice.cancelled_at = _utc_now()
             invoice.cancellation_reason = reason_clean
-            await db.commit()
+            invoice.version_seq = int(invoice.version_seq) + 1
         else:
             if invoice.invoice_type == InvoiceType.PURCHASE.value:
                 await cancel_tds_deduction_for_invoice(
@@ -2208,11 +2624,29 @@ async def cancel_invoice(
 
             if invoice.voucher is not None:
                 invoice.voucher.status = VoucherStatus.CANCELLED.value
+                invoice.voucher.version_seq = int(invoice.voucher.version_seq) + 1
 
             invoice.status = InvoiceStatus.CANCELLED.value
             invoice.cancelled_at = _utc_now()
             invoice.cancellation_reason = reason_clean
-            await db.commit()
+            invoice.version_seq = int(invoice.version_seq) + 1
+
+        await db.flush()
+        loaded_a, _ca, _pa = await _load_invoice_detail(db, company_pk, invoice_pk)
+        await record_audit_event(
+            db,
+            company_id=company_pk,
+            entity_type=AuditEntityType.INVOICE.value,
+            entity_id=invoice_pk,
+            entity_ref=loaded_a.invoice_number,
+            action_type=AuditActionType.CANCEL.value,
+            before_snapshot=before_snap,
+            after_snapshot=_invoice_audit_snapshot(loaded_a),
+            effective_date=loaded_a.invoice_date,
+            edit_reason=reason_clean,
+            version_seq=int(loaded_a.version_seq),
+        )
+        await db.commit()
     except OperationalError as exc:
         await db.rollback()
         if _is_sqlite_busy(exc):

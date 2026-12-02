@@ -106,12 +106,73 @@ export interface VoucherDTO {
   narration: string
   status: ApiVoucherStatus
   reversed_voucher_id: number | null
+  version_seq?: number
+  invoice_id?: number | null
   particulars: string
   total_debit: string
   total_credit: string
   created_at: string
   updated_at: string
   lines: VoucherLineDTO[]
+}
+
+export interface VoucherUpdatePayload {
+  expected_version_seq: number
+  edit_reason: string
+  voucher_date: string
+  reference_no?: string | null
+  narration: string
+  lines: Array<{
+    ledger_id?: number
+    account_code?: string
+    debit_amount: string
+    credit_amount: string
+    line_narration?: string | null
+  }>
+}
+
+export type AuditEntityType = 'VOUCHER' | 'INVOICE' | 'LEDGER'
+export type AuditActionType = 'CREATE' | 'UPDATE' | 'CANCEL' | 'LOCK' | 'RECLASSIFY'
+
+export interface AuditFieldDiffDTO {
+  field: string
+  label: string
+  old: unknown
+  new: unknown
+}
+
+export interface AuditLogEntryDTO {
+  id: number
+  audit_uuid: string
+  company_id: number
+  entity_type: AuditEntityType
+  entity_id: number
+  entity_ref: string
+  version_seq: number
+  action_type: AuditActionType
+  actor_name: string
+  edit_reason: string | null
+  effective_date: string | null
+  logged_at_utc: string
+  before_snapshot: Record<string, unknown> | null
+  after_snapshot: Record<string, unknown>
+  field_diffs: AuditFieldDiffDTO[]
+  prev_record_hash: string
+  record_hash: string
+}
+
+export interface AuditLogPageDTO {
+  total: number
+  limit: number
+  offset: number
+  items: AuditLogEntryDTO[]
+}
+
+export interface AuditChainVerifyDTO {
+  valid: boolean
+  total_entries: number
+  first_broken_id: number | null
+  verified_at_utc: string
 }
 
 export interface VoucherCreatePayload {
@@ -385,6 +446,12 @@ export const accountingApi = {
       body: JSON.stringify(payload),
     }),
 
+  updateVoucher: (voucherId: number, payload: VoucherUpdatePayload) =>
+    requestJson<VoucherDTO>(`/vouchers/${voucherId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   cancelVoucher: (
     voucherId: number,
     options: { create_reversal?: boolean; reason?: string } = {},
@@ -423,4 +490,43 @@ export const accountingApi = {
     requestJson<BalanceSheetReportDTO>(
       `/reports/balance-sheet${buildQuery(params ?? {})}`,
     ),
+}
+
+export const auditApi = {
+  listAuditLogs: (params?: {
+    entity_type?: AuditEntityType
+    action_type?: AuditActionType
+    from_date?: string
+    to_date?: string
+    search?: string
+    limit?: number
+    offset?: number
+  }) => requestJson<AuditLogPageDTO>(`/audit-logs${buildQuery(params ?? {})}`),
+
+  getEntityAuditLog: (entityType: AuditEntityType, entityId: number) =>
+    requestJson<AuditLogEntryDTO[]>(`/audit-logs/${entityType}/${entityId}`),
+
+  verifyChain: () => requestJson<AuditChainVerifyDTO>('/audit-logs/verify-chain'),
+
+  downloadCsv: async (params?: {
+    entity_type?: AuditEntityType
+    action_type?: AuditActionType
+    from_date?: string
+    to_date?: string
+    search?: string
+  }) => {
+    const res = await fetch(`${API_BASE}/audit-logs/export-csv${buildQuery(params ?? {})}`)
+    if (!res.ok) {
+      throw new ApiError(`Export failed (${res.status})`, res.status)
+    }
+    const blob = await res.blob()
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'mca-audit-log.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  },
 }

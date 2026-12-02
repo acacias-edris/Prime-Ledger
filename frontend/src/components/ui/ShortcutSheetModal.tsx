@@ -10,6 +10,7 @@ export interface ShortcutSheetModalProps {
 
 const GENERAL_SHORTCUTS = [
   { label: 'Go-To Command Palette', keys: ['Alt+G'] },
+  { label: 'Inspect MCA Edit Log', keys: ['Alt+Q'] },
   { label: 'Post Balanced Voucher', keys: ['Ctrl+Enter'] },
   { label: 'Navigate Day Book Rows', keys: ['↑', '↓', 'Enter'] },
   { label: 'Close Overlay / Inspector', keys: ['Esc'] },

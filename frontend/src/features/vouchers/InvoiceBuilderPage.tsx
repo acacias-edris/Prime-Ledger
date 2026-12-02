@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  History,
   Plus,
   Printer,
   Save,
@@ -34,6 +35,7 @@ import {
   useInvoices,
   useTaxSlabs,
   useUnits,
+  useUpdateInvoice,
   type InvoiceDetailDTO,
   type InvoiceType,
 } from '../../api/gstInventory'
@@ -100,6 +102,7 @@ const invoiceBuilderSchema = z.object({
   supplier_invoice_no: z.string().trim().max(64),
   supplier_invoice_date: z.string(),
   narration: z.string().trim().max(500),
+  edit_reason: z.string().trim().max(255),
   lines: z.array(invoiceLineFormSchema).min(1, 'Add at least one invoice line'),
 })
 
@@ -131,18 +134,22 @@ function addDaysIso(isoDate: string, days: number): string {
 export interface InvoiceBuilderPageProps {
   initialType: InvoiceType
   initialOriginalId?: number | null
+  editingInvoiceId?: number | null
   prefillDraftPurchase?: DraftPurchasePayloadDTO | null
   onBack: () => void
   onSaved: (invoice: InvoiceDetailDTO, openPrint: boolean) => void
+  onOpenEditLog?: (invoice: InvoiceDetailDTO) => void
   onNotify?: (message: string) => void
 }
 
 export function InvoiceBuilderPage({
   initialType,
   initialOriginalId = null,
+  editingInvoiceId = null,
   prefillDraftPurchase = null,
   onBack,
   onSaved,
+  onOpenEditLog,
   onNotify,
 }: InvoiceBuilderPageProps) {
   const companyQuery = useCompanyContext()
@@ -157,11 +164,14 @@ export function InvoiceBuilderPage({
   const [createPartyOpen, setCreatePartyOpen] = useState(false)
   const [createPartyInitialName, setCreatePartyInitialName] = useState('')
   const [recentlyCreatedParty, setRecentlyCreatedParty] = useState<LedgerDTO | null>(null)
-  const origDetailQuery = useInvoiceDetail(selectedOriginalId)
+  const origDetailQuery = useInvoiceDetail(editingInvoiceId == null ? selectedOriginalId : null)
+  const editDetailQuery = useInvoiceDetail(editingInvoiceId)
   const createInvoice = useCreateInvoice()
+  const updateInvoice = useUpdateInvoice()
 
   const prefilledOrigRef = useRef<number | null>(null)
   const prefilledDraftKeyRef = useRef<string | null>(null)
+  const prefilledEditRef = useRef<string | null>(null)
   const [debouncedTdsPayload, setDebouncedTdsPayload] = useState<TdsPreviewPayload | null>(null)
   const [activeSubmitIntent, setActiveSubmitIntent] = useState<'DRAFT' | 'POSTED' | 'POST_PRINT'>(
     'POSTED',
@@ -219,6 +229,7 @@ export function InvoiceBuilderPage({
       supplier_invoice_no: '',
       supplier_invoice_date: '',
       narration: '',
+      edit_reason: '',
       lines: [
         {
           item_id: '',
@@ -253,14 +264,71 @@ export function InvoiceBuilderPage({
   const rawWatchedLines = useWatch({ control, name: 'lines' })
   const watchedLines = useMemo(() => rawWatchedLines ?? [], [rawWatchedLines])
 
-  // Sync URL prop transitions (F8 <-> F9)
+  // Sync URL prop transitions (F8 <-> F9) when not editing an existing invoice
   useEffect(() => {
+    if (editingInvoiceId != null) return
     setValue('invoice_type', initialType)
     if (initialType === 'SALES' || initialType === 'CREDIT_NOTE') {
       setValue('is_rcm', false)
       setValue('tds_section_id', '')
     }
-  }, [initialType, setValue])
+  }, [editingInvoiceId, initialType, setValue])
+
+  // Prefill builder when editing an existing Voucher/Invoice in-place
+  const editInv = editDetailQuery.data ?? null
+  const isEditMode = editingInvoiceId != null
+  const isEditLocked = Boolean(
+    isEditMode && editInv && (editInv.status === 'CANCELLED' || Boolean(editInv.irn)),
+  )
+
+  useEffect(() => {
+    if (editingInvoiceId == null) {
+      prefilledEditRef.current = null
+      return
+    }
+    if (!editInv || editInv.id !== editingInvoiceId) return
+    const key = `${editInv.id}:${editInv.version_seq ?? 1}`
+    if (prefilledEditRef.current === key) return
+    prefilledEditRef.current = key
+    setSelectedOriginalId(editInv.original_invoice_id)
+
+    reset({
+      invoice_type: editInv.invoice_type,
+      supply_type: editInv.supply_type,
+      invoice_date: editInv.invoice_date,
+      due_date: editInv.due_date ?? '',
+      party_ledger_id: String(editInv.party_ledger_id),
+      place_of_supply: editInv.place_of_supply,
+      is_rcm: editInv.is_rcm,
+      is_itc_eligible: editInv.is_itc_eligible ?? true,
+      tds_section_id: editInv.tds_section_id ? String(editInv.tds_section_id) : '',
+      enable_round_off: true,
+      original_invoice_id: editInv.original_invoice_id ? String(editInv.original_invoice_id) : '',
+      supplier_invoice_no: editInv.supplier_invoice_no ?? '',
+      supplier_invoice_date: editInv.supplier_invoice_date ?? '',
+      narration: editInv.narration ?? '',
+      edit_reason: '',
+      lines: editInv.lines.map((ln) => {
+        const useAmtDiscount =
+          toScaledInt(ln.discount_amount) > 0n && toScaledInt(ln.discount_pct) === 0n
+        return {
+          item_id: ln.item_id ? String(ln.item_id) : '',
+          godown_id: ln.godown_id ? String(ln.godown_id) : '',
+          description: ln.description,
+          hsn_sac_code: ln.hsn_sac_code ?? '',
+          unit_id: ln.unit_id ? String(ln.unit_id) : '',
+          uqc_code: ln.uqc_code,
+          quantity: ln.quantity,
+          unit_price: ln.unit_price,
+          discount_mode: useAmtDiscount ? ('AMT' as const) : ('PCT' as const),
+          discount_value: useAmtDiscount ? ln.discount_amount : ln.discount_pct,
+          tax_slab_id: ln.tax_slab_id ? String(ln.tax_slab_id) : '',
+          is_itc_eligible: ln.is_itc_eligible,
+          batch_ref: ln.batch_ref ?? '',
+        }
+      }),
+    })
+  }, [editingInvoiceId, editInv, reset])
 
   // Auto-prefill Purchase Bill when launched from GSTR-2B "Draft Purchase"
   useEffect(() => {
@@ -300,6 +368,7 @@ export function InvoiceBuilderPage({
       supplier_invoice_no: prefillDraftPurchase.supplier_invoice_no,
       supplier_invoice_date: prefillDraftPurchase.supplier_invoice_date,
       narration: `GSTR-2B recon import (${prefillDraftPurchase.supplier_name})`,
+      edit_reason: '',
       lines: [
         {
           item_id: '',
@@ -335,6 +404,7 @@ export function InvoiceBuilderPage({
 
   // Auto-populate when ?originalId=... is opened for Credit/Debit Note
   useEffect(() => {
+    if (editingInvoiceId != null) return
     const orig = origDetailQuery.data
     if (!orig || prefilledOrigRef.current === orig.id) return
     prefilledOrigRef.current = orig.id
@@ -356,6 +426,7 @@ export function InvoiceBuilderPage({
       supplier_invoice_no: orig.supplier_invoice_no ?? '',
       supplier_invoice_date: orig.supplier_invoice_date ?? '',
       narration: `Against ${orig.invoice_number}`,
+      edit_reason: '',
       lines: orig.lines.map((ln) => ({
         item_id: ln.item_id ? String(ln.item_id) : '',
         godown_id: ln.godown_id ? String(ln.godown_id) : '',
@@ -372,7 +443,7 @@ export function InvoiceBuilderPage({
         batch_ref: ln.batch_ref ?? '',
       })),
     })
-  }, [origDetailQuery.data, reset])
+  }, [editingInvoiceId, origDetailQuery.data, reset])
 
   const selectedParty = useMemo(
     () => ledgers.find((l) => String(l.id) === watchedPartyId) ?? null,
@@ -700,64 +771,95 @@ export function InvoiceBuilderPage({
         hasValidationIssue = true
       }
     })
+    if (isEditMode && !editInv) return
+    if (isEditMode && isEditLocked) {
+      setServerErrorState({
+        forType: initialType,
+        message: editInv?.irn
+          ? 'IRN-registered invoices cannot be edited directly; issue a Credit/Debit Note.'
+          : 'Cancelled invoices cannot be edited.',
+      })
+      return
+    }
+    if (isEditMode && editInv?.status === 'POSTED' && data.edit_reason.trim().length < 3) {
+      setError('edit_reason', {
+        message: 'MCA Rule 3(1): Edit Reason is required (min 3 characters)',
+      })
+      hasValidationIssue = true
+    }
     if (hasValidationIssue) return
 
     setActiveSubmitIntent(intent)
     const targetStatus = intent === 'DRAFT' ? 'DRAFT' : 'POSTED'
 
-    try {
-      const created = await createInvoice.mutateAsync({
-        status: targetStatus,
-        invoice_type: data.invoice_type,
-        supply_type: data.supply_type,
-        invoice_date: data.invoice_date,
-        due_date: data.due_date || null,
-        party_ledger_id: Number(data.party_ledger_id),
-        place_of_supply: data.place_of_supply,
-        is_rcm: data.supply_type === 'REGULAR' ? data.is_rcm : false,
+    const commonPayload = {
+      invoice_type: data.invoice_type,
+      supply_type: data.supply_type,
+      invoice_date: data.invoice_date,
+      due_date: data.due_date || null,
+      party_ledger_id: Number(data.party_ledger_id),
+      place_of_supply: data.place_of_supply,
+      is_rcm: data.supply_type === 'REGULAR' ? data.is_rcm : false,
+      is_itc_eligible:
+        data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
+          ? data.is_itc_eligible
+          : true,
+      tds_section_id:
+        data.invoice_type === 'PURCHASE' && data.tds_section_id
+          ? Number(data.tds_section_id)
+          : null,
+      enable_round_off: data.enable_round_off,
+      original_invoice_id: data.original_invoice_id
+        ? Number(data.original_invoice_id)
+        : null,
+      supplier_invoice_no: data.supplier_invoice_no || null,
+      supplier_invoice_date: data.supplier_invoice_date || null,
+      narration: data.narration,
+      lines: data.lines.map((ln) => ({
+        item_id: ln.item_id ? Number(ln.item_id) : null,
+        godown_id: ln.godown_id ? Number(ln.godown_id) : null,
+        description: ln.description,
+        hsn_sac_code: ln.hsn_sac_code || null,
+        unit_id: ln.unit_id ? Number(ln.unit_id) : null,
+        uqc_code: (ln.hsn_sac_code ?? '').trim().startsWith('99')
+          ? 'NA'
+          : ln.uqc_code || 'NOS',
+        quantity: fromScaledInt(toScaledInt(ln.quantity), 4),
+        unit_price: fromScaledInt(toScaledInt(ln.unit_price), 4),
+        discount_pct:
+          ln.discount_mode === 'PCT'
+            ? fromScaledInt(toScaledInt(ln.discount_value), 4)
+            : '0.0000',
+        discount_amount:
+          ln.discount_mode === 'AMT'
+            ? fromScaledInt(toScaledInt(ln.discount_value), 4)
+            : '0.0000',
+        tax_slab_id: ln.tax_slab_id ? Number(ln.tax_slab_id) : null,
         is_itc_eligible:
           data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
-            ? data.is_itc_eligible
+            ? ln.is_itc_eligible
             : true,
-        tds_section_id:
-          data.invoice_type === 'PURCHASE' && data.tds_section_id
-            ? Number(data.tds_section_id)
-            : null,
-        enable_round_off: data.enable_round_off,
-        original_invoice_id: data.original_invoice_id
-          ? Number(data.original_invoice_id)
-          : null,
-        supplier_invoice_no: data.supplier_invoice_no || null,
-        supplier_invoice_date: data.supplier_invoice_date || null,
-        narration: data.narration,
-        lines: data.lines.map((ln) => ({
-          item_id: ln.item_id ? Number(ln.item_id) : null,
-          godown_id: ln.godown_id ? Number(ln.godown_id) : null,
-          description: ln.description,
-          hsn_sac_code: ln.hsn_sac_code || null,
-          unit_id: ln.unit_id ? Number(ln.unit_id) : null,
-          uqc_code: (ln.hsn_sac_code ?? '').trim().startsWith('99')
-            ? 'NA'
-            : ln.uqc_code || 'NOS',
-          quantity: fromScaledInt(toScaledInt(ln.quantity), 4),
-          unit_price: fromScaledInt(toScaledInt(ln.unit_price), 4),
-          discount_pct:
-            ln.discount_mode === 'PCT'
-              ? fromScaledInt(toScaledInt(ln.discount_value), 4)
-              : '0.0000',
-          discount_amount:
-            ln.discount_mode === 'AMT'
-              ? fromScaledInt(toScaledInt(ln.discount_value), 4)
-              : '0.0000',
-          tax_slab_id: ln.tax_slab_id ? Number(ln.tax_slab_id) : null,
-          is_itc_eligible:
-            data.invoice_type === 'PURCHASE' || data.invoice_type === 'DEBIT_NOTE'
-              ? ln.is_itc_eligible
-              : true,
-          batch_ref: ln.batch_ref || null,
-        })),
-      })
-      onSaved(created, intent === 'POST_PRINT')
+        batch_ref: ln.batch_ref || null,
+      })),
+    }
+
+    try {
+      const saved =
+        isEditMode && editingInvoiceId != null && editInv
+          ? await updateInvoice.mutateAsync({
+              invoiceId: editingInvoiceId,
+              payload: {
+                status: targetStatus,
+                ...commonPayload,
+                expected_version_seq: editInv.version_seq ?? 1,
+                edit_reason: data.edit_reason.trim(),
+              },
+            })
+          : await createInvoice.mutateAsync({
+              status: targetStatus,
+              ...commonPayload,
+            })
+      onSaved(saved, intent === 'POST_PRINT')
     } catch (err) {
       if (err instanceof ApiError) {
         setServerErrorState({
@@ -793,7 +895,17 @@ export function InvoiceBuilderPage({
             <span>Back to Invoice Register</span>
           </button>
           <div className="mt-1 flex flex-wrap items-center gap-2.5">
-            <h1 className="type-h1">GST Tax Invoice &amp; Inventory Billing</h1>
+            <h1 className="type-h1">
+              {isEditMode && editInv
+                ? `Editing ${editInv.invoice_number}`
+                : 'GST Tax Invoice & Inventory Billing'}
+            </h1>
+            {isEditMode && editInv ? (
+              <Badge variant="accent" icon={false}>
+                <span className="code-mono">v{editInv.version_seq ?? 1}</span>
+                <span className="ml-1">Audited Edit</span>
+              </Badge>
+            ) : null}
             <Badge variant={preview.isInterState ? 'accent' : 'neutral'} icon={false}>
               {watchedSupply === 'EXPORT_LUT' || watchedSupply === 'SEZ_LUT'
                 ? 'Zero-Rated LUT'
@@ -801,6 +913,18 @@ export function InvoiceBuilderPage({
                   ? 'Inter-State · IGST'
                   : 'Intra-State · CGST + SGST'}
             </Badge>
+            {isEditMode && editInv && onOpenEditLog ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                shortcut="Alt+Q"
+                leftIcon={<History className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                onClick={() => onOpenEditLog(editInv)}
+              >
+                Edit Log
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -817,8 +941,10 @@ export function InvoiceBuilderPage({
                 key={tab.id}
                 type="button"
                 role="tab"
+                disabled={isEditMode}
                 aria-selected={active}
                 onClick={() => {
+                  if (isEditMode) return
                   setValue('invoice_type', tab.id)
                   setSelectedOriginalId(null)
                   setValue('original_invoice_id', '')
@@ -835,19 +961,42 @@ export function InvoiceBuilderPage({
                   }
                 }}
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-sm px-2.5 text-[12.5px] transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                  'inline-flex h-8 items-center gap-1.5 rounded-sm px-2.5 text-[12.5px] transition-colors duration-[var(--dur-fast)]',
+                  isEditMode ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
                   active
                     ? 'bg-surface font-semibold text-primary-text shadow-sm'
                     : 'font-medium text-muted-text hover:text-primary-text',
                 )}
               >
                 <span>{tab.label}</span>
-                {tab.shortcut ? <Kbd>{tab.shortcut}</Kbd> : null}
+                {tab.shortcut && !isEditMode ? <Kbd>{tab.shortcut}</Kbd> : null}
               </button>
             )
           })}
         </div>
       </div>
+
+      {/* Edit Lock Banner (IRN / Cancelled) */}
+      {isEditMode && isEditLocked && editInv ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-md border border-[var(--status-warning-border)] bg-warning-bg px-4 py-3 text-[13px] text-warning"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              {editInv.irn
+                ? 'IRN Registered — Direct Edit Locked'
+                : 'Cancelled Document — Edit Locked'}
+            </p>
+            <p className="text-[12.5px]">
+              {editInv.irn
+                ? `IRN ${editInv.irn.slice(0, 16)}… is registered on the NIC portal. Issue a Credit/Debit Note instead of editing in place.`
+                : 'Cancelled documents are preserved in the MCA Edit Log and cannot be modified.'}
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {/* Inline Backend Error Banner (e.g. HTTP 422 INSUFFICIENT_STOCK) */}
       {serverError ? (
@@ -1528,13 +1677,27 @@ export function InvoiceBuilderPage({
 
         {/* Narration + Sticky Summary Footer */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
-          <Card className="lg:col-span-6">
+          <Card className="lg:col-span-6 space-y-3">
             <Input
               label="Narration / Delivery Note"
               placeholder="e.g. Being goods supplied against PO #... via Noida Warehouse"
               error={errors.narration?.message}
               {...register('narration')}
             />
+            {isEditMode ? (
+              <Input
+                label={
+                  editInv?.status === 'POSTED'
+                    ? 'MCA Audit Edit Reason (Required)'
+                    : 'Edit Reason (Optional for Draft)'
+                }
+                placeholder="e.g. Quantity revised from 5 to 8 per buyer amendment #PO-42"
+                helperText="Recorded immutably in MCA Rule 3(1) Edit Log alongside Before/After diffs."
+                error={errors.edit_reason?.message}
+                disabled={isEditLocked}
+                {...register('edit_reason')}
+              />
+            ) : null}
           </Card>
 
           <Card className="lg:col-span-6 space-y-4">
@@ -1629,36 +1792,46 @@ export function InvoiceBuilderPage({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-border-subtle pt-3">
+              {!isEditMode ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={createInvoice.isPending && activeSubmitIntent === 'DRAFT'}
+                  leftIcon={<Save className="h-4 w-4" strokeWidth={1.75} />}
+                  onClick={() => {
+                    void handleSubmit((data) => submitWithIntent(data, 'DRAFT'))()
+                  }}
+                >
+                  Save as Draft
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
-                loading={createInvoice.isPending && activeSubmitIntent === 'DRAFT'}
-                leftIcon={<Save className="h-4 w-4" strokeWidth={1.75} />}
-                onClick={() => {
-                  void handleSubmit((data) => submitWithIntent(data, 'DRAFT'))()
-                }}
-              >
-                Save as Draft
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                loading={createInvoice.isPending && activeSubmitIntent === 'POST_PRINT'}
+                disabled={isEditLocked || (isEditMode && editDetailQuery.isLoading)}
+                loading={
+                  (createInvoice.isPending || updateInvoice.isPending) &&
+                  activeSubmitIntent === 'POST_PRINT'
+                }
                 leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
                 onClick={() => {
                   void handleSubmit((data) => submitWithIntent(data, 'POST_PRINT'))()
                 }}
               >
-                Post &amp; Print A4
+                {isEditMode ? 'Save & Print A4' : 'Post & Print A4'}
               </Button>
               <Button
                 type="submit"
                 variant="primary"
                 shortcut="Ctrl+Enter"
-                loading={createInvoice.isPending && activeSubmitIntent === 'POSTED'}
+                disabled={isEditLocked || (isEditMode && editDetailQuery.isLoading)}
+                loading={
+                  (createInvoice.isPending || updateInvoice.isPending) &&
+                  activeSubmitIntent === 'POSTED'
+                }
                 leftIcon={<Send className="h-4 w-4" strokeWidth={1.75} />}
               >
-                Post Invoice
+                {isEditMode ? 'Save Audited Edit' : 'Post Invoice'}
               </Button>
             </div>
           </Card>

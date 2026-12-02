@@ -44,3 +44,6 @@ yarn.lock
 *.xls
 *.csv
 *.zip
+
+# Local OCR uploaded bills (never send to Free API)
+backend/uploads/

@@ -109,6 +109,28 @@ class LedgerRead(BaseModel):
     is_active: bool
 
 
+class LedgerUpdate(BaseModel):
+    group_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    party_gstin: str | None = Field(default=None, max_length=32)
+    party_state_code: str | None = Field(default=None, max_length=8)
+    party_pan: str | None = Field(default=None, max_length=10)
+    deductee_type: str | None = Field(default=None, max_length=20)
+    default_tds_section_id: int | None = None
+    credit_days: int | None = Field(default=None, ge=0, le=3650)
+    is_active: bool | None = None
+    edit_reason: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def _validate_update(self) -> "LedgerUpdate":
+        if self.deductee_type is not None and self.deductee_type not in (
+            "INDIVIDUAL_HUF",
+            "COMPANY_OTHER",
+        ):
+            raise ValueError("deductee_type must be INDIVIDUAL_HUF or COMPANY_OTHER.")
+        return self
+
+
 # ---------------------------------------------------------------------------
 # Vouchers & Double-Entry Lines
 # ---------------------------------------------------------------------------
@@ -174,6 +196,31 @@ class VoucherCancelRequest(BaseModel):
     reversal_date: date | None = None
 
 
+class VoucherUpdate(BaseModel):
+    expected_version_seq: int = Field(ge=1)
+    edit_reason: str | None = Field(default=None, max_length=255)
+    voucher_date: date
+    reference_no: str | None = Field(default=None, max_length=64)
+    narration: str = Field(default="", max_length=500)
+    lines: list[VoucherLineCreate]
+
+    @model_validator(mode="after")
+    def _validate_voucher_update(self) -> "VoucherUpdate":
+        if len(self.lines) < 2:
+            raise ValueError("Double-entry vouchers require at least 2 ledger lines.")
+        total_dr = sum((ln.debit_amount for ln in self.lines), ZERO)
+        total_cr = sum((ln.credit_amount for ln in self.lines), ZERO)
+        if total_dr <= ZERO:
+            raise ValueError("Total voucher amount must exceed 0.0000.")
+        if total_dr != total_cr:
+            diff = abs(total_dr - total_cr)
+            raise ValueError(
+                f"Debit and Credit must balance: difference {diff:.4f} "
+                f"(Dr={total_dr:.4f}, Cr={total_cr:.4f})."
+            )
+        return self
+
+
 class VoucherLineRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -199,6 +246,8 @@ class VoucherRead(BaseModel):
     narration: str
     status: VoucherStatus
     reversed_voucher_id: int | None
+    version_seq: int = 1
+    invoice_id: int | None = None
     particulars: str
     total_debit: MoneyStr
     total_credit: MoneyStr

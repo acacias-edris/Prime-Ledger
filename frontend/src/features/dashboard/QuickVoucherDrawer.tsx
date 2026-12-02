@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { AlertCircle, CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ExternalLink, History, Plus, Trash2, XCircle } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import {
   absBigInt,
@@ -17,7 +17,7 @@ import {
   VOUCHER_TYPE_ORDER,
   type VoucherType,
 } from '../../lib/dummyData'
-import { useCreateVoucher, useLedgers } from '../../hooks/useAccounting'
+import { useCreateVoucher, useLedgers, useUpdateVoucher } from '../../hooks/useAccounting'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Drawer } from '../../components/ui/Drawer'
@@ -60,6 +60,7 @@ const quickVoucherSchema = z
     voucherNo: z.string().trim().max(40).optional(),
     referenceNo: z.string().trim().max(64).optional(),
     narration: z.string().trim().min(1, 'Narration is required').max(500),
+    editReason: z.string().trim().max(255).optional(),
     lines: z.array(voucherLineSchema).min(2, 'At least 2 ledger lines are required'),
   })
   .refine(
@@ -80,23 +81,33 @@ type QuickVoucherOutput = z.output<typeof quickVoucherSchema>
 export interface QuickVoucherDrawerProps {
   open: boolean
   voucherType: VoucherType
+  editingVoucher?: VoucherDTO | null
   onChangeVoucherType: (type: VoucherType) => void
   onClose: () => void
-  onVoucherPosted: (voucher: VoucherDTO) => void
+  onVoucherPosted: (voucher: VoucherDTO, isEdit?: boolean) => void
+  onEditInInvoiceBuilder?: (invoiceId: number) => void
+  onOpenEditLog?: (voucher: VoucherDTO) => void
   onNotify?: (message: string) => void
 }
 
 export function QuickVoucherDrawer({
   open,
   voucherType,
+  editingVoucher = null,
   onChangeVoucherType,
   onClose,
   onVoucherPosted,
+  onEditInInvoiceBuilder,
+  onOpenEditLog,
   onNotify,
 }: QuickVoucherDrawerProps) {
+  const isEditMode = Boolean(editingVoucher)
+  const isInvoiceBacked = Boolean(editingVoucher?.invoice_id)
+  const voucherVersion = editingVoucher?.version_seq ?? 1
   const meta = VOUCHER_TYPE_META[voucherType]
   const ledgersQuery = useLedgers()
   const createVoucher = useCreateVoucher()
+  const updateVoucher = useUpdateVoucher()
   const [serverError, setServerError] = useState<string | null>(null)
   const [createLedgerOpen, setCreateLedgerOpen] = useState(false)
   const [createLedgerInitialName, setCreateLedgerInitialName] = useState('')
@@ -131,6 +142,7 @@ export function QuickVoucherDrawer({
     handleSubmit,
     reset,
     setValue,
+    setError,
     formState: { errors },
   } = useForm<QuickVoucherInput, unknown, QuickVoucherOutput>({
     resolver: zodResolver(quickVoucherSchema),
@@ -140,6 +152,7 @@ export function QuickVoucherDrawer({
       voucherNo: '',
       referenceNo: '',
       narration: '',
+      editReason: '',
       lines: [
         { accountCode: meta.defaultDebitCode, debit: '', credit: '' },
         { accountCode: meta.defaultCreditCode, debit: '', credit: '' },
@@ -153,14 +166,35 @@ export function QuickVoucherDrawer({
 
   const prevOpenRef = useRef(false)
   const prevVoucherTypeRef = useRef<VoucherType>(voucherType)
+  const prevEditIdRef = useRef<number | null>(null)
 
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current
     const switchedTypeWhileOpen = open && prevVoucherTypeRef.current !== voucherType
+    const switchedEditId = open && prevEditIdRef.current !== (editingVoucher?.id ?? null)
     prevOpenRef.current = open
     prevVoucherTypeRef.current = voucherType
+    prevEditIdRef.current = open ? (editingVoucher?.id ?? null) : null
 
     if (!open) return
+
+    if (editingVoucher && (justOpened || switchedEditId)) {
+      reset({
+        voucherDate: editingVoucher.voucher_date,
+        voucherNo: editingVoucher.voucher_number,
+        referenceNo: editingVoucher.reference_no ?? '',
+        narration: editingVoucher.narration,
+        editReason: '',
+        lines: editingVoucher.lines.map((ln) => ({
+          accountCode: ln.ledger_code,
+          debit: toScaledInt(ln.debit_amount) > 0n ? ln.debit_amount : '',
+          credit: toScaledInt(ln.credit_amount) > 0n ? ln.credit_amount : '',
+        })),
+      })
+      return
+    }
+
+    if (editingVoucher) return
 
     const typeMeta = VOUCHER_TYPE_META[voucherType]
     const hasCode = (code: string) => ledgers.some((l) => l.code === code)
@@ -174,12 +208,13 @@ export function QuickVoucherDrawer({
     const hasAnyAmounts = watchedLines.some(
       (l) => toScaledInt(l?.debit) > 0n || toScaledInt(l?.credit) > 0n,
     )
-    if ((justOpened || switchedTypeWhileOpen) && !hasAnyAmounts) {
+    if ((justOpened || switchedTypeWhileOpen || switchedEditId) && !hasAnyAmounts) {
       reset({
         voucherDate: '2026-11-27',
         voucherNo: '',
         referenceNo: '',
         narration: '',
+        editReason: '',
         lines: [
           { accountCode: drCode, debit: '', credit: '' },
           { accountCode: crCode, debit: '', credit: '' },
@@ -200,7 +235,7 @@ export function QuickVoucherDrawer({
     }
     // Intentionally triggers on drawer open, voucherType switch, or initial ledgers load
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, voucherType, ledgers.length])
+  }, [open, voucherType, editingVoucher?.id, ledgers.length])
 
   // Bind Alt+C inside QuickVoucherDrawer to open inline + New Ledger drawer
   useEffect(() => {
@@ -241,6 +276,37 @@ export function QuickVoucherDrawer({
 
   const onSubmit = async (data: QuickVoucherOutput) => {
     setServerError(null)
+    if (editingVoucher) {
+      if (editingVoucher.status === 'POSTED' && (!data.editReason || data.editReason.trim().length < 3)) {
+        setError('editReason', {
+          message: 'Reason for edit (min 3 characters) is required for MCA Edit Log.',
+        })
+        return
+      }
+      try {
+        const updated = await updateVoucher.mutateAsync({
+          voucherId: editingVoucher.id,
+          payload: {
+            expected_version_seq: voucherVersion,
+            edit_reason: data.editReason?.trim() ?? '',
+            voucher_date: data.voucherDate,
+            reference_no: data.referenceNo?.trim() || null,
+            narration: data.narration,
+            lines: data.lines.map((ln) => ({
+              account_code: ln.accountCode,
+              debit_amount: fromScaledInt(toScaledInt(ln.debit), 4),
+              credit_amount: fromScaledInt(toScaledInt(ln.credit), 4),
+            })),
+          },
+        })
+        onVoucherPosted(updated, true)
+        handleClose()
+      } catch (err) {
+        setServerError(err instanceof Error ? err.message : 'Failed to update voucher.')
+      }
+      return
+    }
+
     try {
       const created = await createVoucher.mutateAsync({
         voucher_type: voucherType,
@@ -260,12 +326,13 @@ export function QuickVoucherDrawer({
         voucherNo: '',
         referenceNo: '',
         narration: '',
+        editReason: '',
         lines: [
           { accountCode: meta.defaultDebitCode, debit: '', credit: '' },
           { accountCode: meta.defaultCreditCode, debit: '', credit: '' },
         ],
       })
-      onVoucherPosted(created)
+      onVoucherPosted(created, false)
       handleClose()
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Failed to post voucher.')
@@ -284,41 +351,94 @@ export function QuickVoucherDrawer({
       <Drawer
         open={open}
         onClose={handleClose}
-      title={`${meta.label} Voucher Entry`}
-      subtitle="Live FastAPI double-entry posting · Switch type with F4–F9 or Alt+4–9"
+      title={
+        editingVoucher
+          ? `Edit Voucher ${editingVoucher.voucher_number} (v${voucherVersion})`
+          : `${meta.label} Voucher Entry`
+      }
+      subtitle={
+        editingVoucher
+          ? 'Audited in-place edit · Changes captured in tamper-evident MCA Rule 3(1) Edit Log'
+          : 'Live FastAPI double-entry posting · Switch type with F4–F9 or Alt+4–9'
+      }
       headerExtra={
-        <div
-          role="tablist"
-          aria-label="Voucher Type Switcher"
-          className="flex flex-wrap gap-1.5"
-        >
-          {VOUCHER_TYPE_ORDER.map((type) => {
-            const item = VOUCHER_TYPE_META[type]
-            const active = type === voucherType
-            return (
-              <button
-                key={type}
+        isEditMode && editingVoucher ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge variant="accent" icon={false}>
+                {editingVoucher.voucher_type}
+              </Badge>
+              <Badge variant="neutral" icon={false}>
+                v{voucherVersion}
+              </Badge>
+            </div>
+            {onOpenEditLog ? (
+              <Button
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleChangeVoucherType(type)}
-                className={cn(
-                  'inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
-                  active
-                    ? 'border-accent bg-accent text-accent-foreground'
-                    : 'border-border-input bg-surface text-primary-text hover:bg-muted',
-                )}
+                variant="secondary"
+                size="sm"
+                shortcut="Alt+Q"
+                leftIcon={<History className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                onClick={() => onOpenEditLog(editingVoucher)}
               >
-                <span>{item.label}</span>
-                <Kbd variant={active ? 'on-accent' : 'default'} revealOnHover>
-                  {item.shortKey}
-                </Kbd>
-              </button>
-            )
-          })}
-        </div>
+                View Edit Log
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            role="tablist"
+            aria-label="Voucher Type Switcher"
+            className="flex flex-wrap gap-1.5"
+          >
+            {VOUCHER_TYPE_ORDER.map((type) => {
+              const item = VOUCHER_TYPE_META[type]
+              const active = type === voucherType
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleChangeVoucherType(type)}
+                  className={cn(
+                    'inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                    active
+                      ? 'border-accent bg-accent text-accent-foreground'
+                      : 'border-border-input bg-surface text-primary-text hover:bg-muted',
+                  )}
+                >
+                  <span>{item.label}</span>
+                  <Kbd variant={active ? 'on-accent' : 'default'} revealOnHover>
+                    {item.shortKey}
+                  </Kbd>
+                </button>
+              )
+            })}
+          </div>
+        )
       }
       footer={
+        isInvoiceBacked && editingVoucher?.invoice_id ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button variant="secondary" onClick={handleClose}>
+              Close
+            </Button>
+            {onEditInInvoiceBuilder ? (
+              <Button
+                variant="primary"
+                leftIcon={<ExternalLink className="h-4 w-4" strokeWidth={1.75} />}
+                onClick={() => {
+                  const invId = editingVoucher.invoice_id!
+                  handleClose()
+                  onEditInInvoiceBuilder(invId)
+                }}
+              >
+                Edit in Invoice Builder
+              </Button>
+            ) : null}
+          </div>
+        ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-canvas px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-4 text-[13px]">
@@ -363,18 +483,50 @@ export function QuickVoucherDrawer({
               type="submit"
               form={QUICK_VOUCHER_FORM_ID}
               variant="primary"
-              loading={createVoucher.isPending}
+              loading={createVoucher.isPending || updateVoucher.isPending}
               disabled={!isBalanced || ledgersQuery.isLoading}
               title={saveDisabledReason}
               shortcut="Ctrl+Enter"
               revealShortcutOnHover
             >
-              Post Balanced Voucher
+              {isEditMode ? 'Save Audited Edit' : 'Post Balanced Voucher'}
             </Button>
           </div>
         </div>
+        )
       }
     >
+      {isInvoiceBacked && editingVoucher?.invoice_id ? (
+        <div className="rounded-md border border-[var(--status-warning-border)] bg-warning-bg p-4 space-y-3 text-[13px] text-primary-text">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" strokeWidth={2} />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Invoice-Backed Voucher ({editingVoucher.voucher_number})
+              </p>
+              <p className="text-muted-text">
+                This journal entry is automatically synchronized with a GST Invoice, Perpetual FIFO/WAC
+                Inventory lots, and TDS deductions. Direct GL line edits are locked to prevent GST or
+                stock drift.
+              </p>
+            </div>
+          </div>
+          {onEditInInvoiceBuilder ? (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                const invId = editingVoucher.invoice_id!
+                handleClose()
+                onEditInInvoiceBuilder(invId)
+              }}
+            >
+              Edit in Invoice Builder
+            </Button>
+          ) : null}
+        </div>
+      ) : (
       <form
         id={QUICK_VOUCHER_FORM_ID}
         onSubmit={handleSubmit(onSubmit)}
@@ -399,8 +551,9 @@ export function QuickVoucherDrawer({
             {...register('voucherDate')}
           />
           <Input
-            label="Voucher # (Optional)"
+            label={isEditMode ? 'Voucher # (Immutable)' : 'Voucher # (Optional)'}
             placeholder="Auto-generated"
+            disabled={isEditMode}
             className="tabular-mono"
             error={errors.voucherNo?.message}
             {...register('voucherNo')}
@@ -573,7 +726,17 @@ export function QuickVoucherDrawer({
           error={errors.narration?.message}
           {...register('narration')}
         />
+
+        {isEditMode ? (
+          <Input
+            label="Reason for Edit (MCA Edit Log)"
+            placeholder="e.g. Corrected bank ledger or updated reference number (min 3 chars)"
+            error={errors.editReason?.message}
+            {...register('editReason')}
+          />
+        ) : null}
       </form>
+      )}
     </Drawer>
 
       <CreateLedgerDrawer

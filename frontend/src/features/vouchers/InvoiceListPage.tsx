@@ -23,6 +23,8 @@ import {
   Clock,
   Copy,
   FilePlus2,
+  History,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -74,13 +76,21 @@ const TYPE_PILLS: Array<{ id: 'ALL' | InvoiceType; label: string }> = [
 ]
 
 export interface InvoiceListPageProps {
+  selectedInvoiceId?: number | null
+  onSelectInvoice?: (invoice: InvoiceListItemDTO | null) => void
   onNewInvoice: (type: InvoiceType, originalId?: number) => void
+  onEditInvoice: (invoiceId: number) => void
+  onOpenEditLog: (invoice: InvoiceListItemDTO) => void
   onPrintInvoice: (invoiceId: number) => void
   onNotify: (message: string) => void
 }
 
 export function InvoiceListPage({
+  selectedInvoiceId = null,
+  onSelectInvoice,
   onNewInvoice,
+  onEditInvoice,
+  onOpenEditLog,
   onPrintInvoice,
   onNotify,
 }: InvoiceListPageProps) {
@@ -150,13 +160,14 @@ export function InvoiceListPage({
       {
         accessorKey: 'invoice_number',
         header: 'Invoice No.',
-        meta: { align: 'left', mono: true, width: '164px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, width: '210px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const inv = row.original
           const cancelled = inv.status === 'CANCELLED'
           const isCopied = copiedId === inv.id
+          const ver = inv.version_seq ?? 1
           return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => {
@@ -178,6 +189,19 @@ export function InvoiceListPage({
                   <Copy className="h-3 w-3 opacity-50" strokeWidth={1.75} />
                 )}
               </button>
+              {ver > 1 ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenEditLog(inv)
+                  }}
+                  title="Inspect MCA Rule 3(1) Edit Log (Alt+Q)"
+                  className="inline-flex items-center rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-accent hover:border-accent cursor-pointer"
+                >
+                  <span className="code-mono">v{ver}</span> · Edited
+                </button>
+              ) : null}
             </div>
           )
         },
@@ -327,17 +351,54 @@ export function InvoiceListPage({
         id: 'actions',
         header: 'Actions',
         enableSorting: false,
-        meta: { align: 'right', width: '210px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', width: '276px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const inv = row.original
+          const irnLocked = Boolean(inv.irn)
           return (
             <div className="inline-flex items-center justify-end gap-1">
               <Button
                 variant="ghost"
                 size="sm"
+                title="MCA Edit Log (Alt+Q)"
+                aria-label={`Edit log for ${inv.invoice_number}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenEditLog(inv)
+                }}
+                className="h-8 px-2"
+              >
+                <History className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Button>
+              {inv.status !== 'CANCELLED' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={irnLocked}
+                  title={
+                    irnLocked
+                      ? 'IRN registered — issue Credit/Debit Note instead'
+                      : 'Edit Invoice (Audited)'
+                  }
+                  aria-label={`Edit ${inv.invoice_number}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onEditInvoice(inv.id)
+                  }}
+                  className="h-8 px-2"
+                >
+                  <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="sm"
                 title="Print A4 Tax Invoice"
                 aria-label={`Print ${inv.invoice_number}`}
-                onClick={() => onPrintInvoice(inv.id)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onPrintInvoice(inv.id)
+                }}
                 className="h-8 px-2"
               >
                 <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -347,7 +408,8 @@ export function InvoiceListPage({
                   variant="secondary"
                   size="sm"
                   loading={postDraft.isPending}
-                  onClick={async () => {
+                  onClick={async (e) => {
+                    e.stopPropagation()
                     try {
                       const posted = await postDraft.mutateAsync(inv.id)
                       onNotify(`Posted ${posted.invoice_number} and created Voucher`)
@@ -371,12 +433,13 @@ export function InvoiceListPage({
                       ? 'Create Credit Note (Sales Return)'
                       : 'Create Debit Note (Purchase Return)'
                   }
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.stopPropagation()
                     onNewInvoice(
                       inv.invoice_type === 'SALES' ? 'CREDIT_NOTE' : 'DEBIT_NOTE',
                       inv.id,
                     )
-                  }
+                  }}
                   className="h-8 px-2 text-[12px]"
                   leftIcon={<FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
                 >
@@ -389,7 +452,8 @@ export function InvoiceListPage({
                   size="sm"
                   title="Cancel Invoice"
                   aria-label={`Cancel ${inv.invoice_number}`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation()
                     setCancelTarget(inv)
                     setCancelReason('')
                     setCancelError(null)
@@ -404,7 +468,7 @@ export function InvoiceListPage({
         },
       },
     ],
-    [copiedId, onNewInvoice, onNotify, onPrintInvoice, postDraft],
+    [copiedId, onEditInvoice, onNewInvoice, onNotify, onOpenEditLog, onPrintInvoice, postDraft],
   )
 
   const table = useTable({
@@ -638,29 +702,38 @@ export function InvoiceListPage({
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="h-[52px] border-b border-border-row bg-surface hover:bg-row-hover transition-colors duration-[var(--dur-fast)]"
-                  >
-                    {row.getAllCells().map((cell) => {
-                      const meta = cell.column.columnDef.meta as LedgerColumnMeta | undefined
-                      return (
-                        <td
-                          key={cell.id}
-                          className={cn(
-                            'px-3 py-2 align-middle text-primary-text',
-                            meta?.align === 'right' && 'text-right pr-4',
-                            meta?.align === 'center' && 'text-center',
-                            meta?.dividerLeft && 'border-l border-border-row',
-                          )}
-                        >
-                          <table.FlexRender cell={cell} />
-                        </td>
-                      )
-                    })}
-                  </tr>
-                ))
+                rows.map((row) => {
+                  const isSelected = selectedInvoiceId != null && row.original.id === selectedInvoiceId
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() =>
+                        onSelectInvoice?.(isSelected ? null : row.original)
+                      }
+                      className={cn(
+                        'h-[52px] border-b border-border-row cursor-pointer transition-colors duration-[var(--dur-fast)]',
+                        isSelected ? 'bg-row-selected' : 'bg-surface hover:bg-row-hover',
+                      )}
+                    >
+                      {row.getAllCells().map((cell) => {
+                        const meta = cell.column.columnDef.meta as LedgerColumnMeta | undefined
+                        return (
+                          <td
+                            key={cell.id}
+                            className={cn(
+                              'px-3 py-2 align-middle text-primary-text',
+                              meta?.align === 'right' && 'text-right pr-4',
+                              meta?.align === 'center' && 'text-center',
+                              meta?.dividerLeft && 'border-l border-border-row',
+                            )}
+                          >
+                            <table.FlexRender cell={cell} />
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
