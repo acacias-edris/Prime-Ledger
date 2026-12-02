@@ -24,7 +24,7 @@ from app.core.money import ZERO, MoneyNumeric18_4
 
 if TYPE_CHECKING:
     from app.models.gst import GstTaxSlab
-    from app.models.inventory import Godown, InventoryItem
+    from app.models.inventory import Godown, InventoryItem, UnitOfMeasure
     from app.models.ledger import Voucher
     from app.models.tax_compliance import TdsSection
 
@@ -239,7 +239,12 @@ class InvoiceLine(Base):
     )
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     hsn_sac_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    uqc_code: Mapped[str] = mapped_column(String(16), nullable=False, default="NOS")
+    unit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("units_of_measure.id", ondelete="RESTRICT"), nullable=True
+    )
+    uqc_code: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="NOS", server_default="NOS"
+    )
     quantity: Mapped[Decimal] = mapped_column(MoneyNumeric18_4, nullable=False)
     unit_price: Mapped[Decimal] = mapped_column(MoneyNumeric18_4, nullable=False)
     discount_pct: Mapped[Decimal] = mapped_column(
@@ -289,4 +294,5 @@ class InvoiceLine(Base):
     invoice: Mapped["Invoice"] = relationship(back_populates="lines")
     item: Mapped["InventoryItem | None"] = relationship(lazy="selectin")
     godown: Mapped["Godown | None"] = relationship(lazy="selectin")
+    unit: Mapped["UnitOfMeasure | None"] = relationship(lazy="selectin")
     tax_slab: Mapped["GstTaxSlab | None"] = relationship(lazy="selectin")

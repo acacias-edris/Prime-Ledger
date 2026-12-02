@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -13,6 +14,14 @@ class UnitOfMeasureCreate(BaseModel):
     formal_name: str = Field(min_length=1, max_length=64)
     uqc_code: str = Field(default="NOS", min_length=1, max_length=16)
     decimal_places: int = Field(default=0, ge=0, le=4)
+    base_unit_id: int | None = None
+    conversion_factor: MoneyInput = Decimal("1.0000")
+
+    @model_validator(mode="after")
+    def _validate_conversion(self) -> "UnitOfMeasureCreate":
+        if self.conversion_factor <= ZERO:
+            raise ValueError("conversion_factor must be > 0.")
+        return self
 
 
 class UnitOfMeasureRead(BaseModel):
@@ -24,6 +33,9 @@ class UnitOfMeasureRead(BaseModel):
     formal_name: str
     uqc_code: str
     decimal_places: int
+    base_unit_id: int | None = None
+    base_unit_symbol: str | None = None
+    conversion_factor: MoneyStr = Decimal("1.0000")
     is_active: bool
 
 

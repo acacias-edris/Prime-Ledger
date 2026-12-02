@@ -328,9 +328,21 @@ M3_HSN_SAC: list[tuple[str, HsnSacType, str, str, str]] = [
 
 M3_UNITS: list[tuple[str, str, str, int]] = [
     ("Nos", "Numbers", "NOS", 0),
-    ("kg", "Kilograms", "KGS", 3),
-    ("m", "Meters", "MTR", 2),
+    ("Pcs", "Pieces", "PCS", 0),
+    ("Pac", "Packs", "PAC", 0),
     ("Box", "Box", "BOX", 0),
+    ("Ctn", "Cartons", "CTN", 0),
+    ("Bag", "Bags", "BAG", 0),
+    ("kg", "Kilograms", "KGS", 3),
+    ("gm", "Grams", "GMS", 2),
+    ("Ltr", "Litres", "LTR", 3),
+    ("m", "Meters", "MTR", 2),
+    ("Doz", "Dozens", "DOZ", 0),
+    ("Set", "Sets", "SET", 0),
+    ("Rol", "Rolls", "ROL", 0),
+    ("Sqf", "Square Feet", "SQF", 2),
+    ("Sqm", "Square Meters", "SQM", 2),
+    ("Oth", "Others", "OTH", 2),
     ("Svc", "Service", "NA", 0),
 ]
 

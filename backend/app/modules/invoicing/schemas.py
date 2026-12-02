@@ -17,6 +17,7 @@ class InvoiceLineCreate(BaseModel):
     account_ledger_id: int | None = None
     description: str | None = Field(default=None, max_length=255)
     hsn_sac_code: str | None = Field(default=None, max_length=8)
+    unit_id: int | None = None
     uqc_code: str | None = Field(default=None, max_length=16)
     quantity: MoneyInput
     unit_price: MoneyInput
@@ -138,6 +139,8 @@ class InvoiceLineRead(BaseModel):
     account_ledger_id: int | None
     description: str
     hsn_sac_code: str | None
+    unit_id: int | None = None
+    unit_symbol: str | None = None
     uqc_code: str
     quantity: MoneyStr
     unit_price: MoneyStr

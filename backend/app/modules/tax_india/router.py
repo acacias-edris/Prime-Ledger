@@ -17,6 +17,7 @@ from app.modules.tax_india import (
     gstr3b_service,
     service,
     tds_service,
+    uqc_master,
 )
 from app.modules.tax_india.schemas import (
     Challan281SummaryResponse,
@@ -29,6 +30,7 @@ from app.modules.tax_india.schemas import (
     GstPreviewResponse,
     GstTaxSlabCreate,
     GstTaxSlabRead,
+    GstUqcCodeRead,
     Gstr1SummaryResponse,
     Gstr2bImportResponse,
     Gstr2bReconResponse,
@@ -53,6 +55,19 @@ router = APIRouter(prefix="/api/v1/tax/india", tags=["tax-india"])
 # ---------------------------------------------------------------------------
 # Milestone 3 GST Master & Live Preview Endpoints
 # ---------------------------------------------------------------------------
+
+
+@router.get("/uqc-codes", response_model=list[GstUqcCodeRead])
+async def read_gst_uqc_codes() -> list[GstUqcCodeRead]:
+    return [
+        GstUqcCodeRead(
+            code=entry.code,
+            label=entry.label,
+            category=entry.category,
+            default_decimals=entry.default_decimals,
+        )
+        for entry in uqc_master.GST_UQC_CATALOG
+    ]
 
 
 @router.get("/slabs", response_model=list[GstTaxSlabRead])

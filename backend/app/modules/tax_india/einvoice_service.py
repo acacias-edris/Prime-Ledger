@@ -10,7 +10,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import ZERO, quantize_money
-from app.models.invoicing import Invoice, InvoiceStatus, InvoiceType, SupplyType
+from app.models.inventory import InventoryItem
+from app.models.invoicing import Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SupplyType
 from app.models.tax_compliance import Gstr2bRecord
 from app.modules.ledger.exceptions import AccountingError, ResourceNotFoundError
 from app.modules.ledger.service import _acquire_company_write_lock, _get_company
@@ -21,6 +22,7 @@ from app.modules.tax_india.schemas import (
     RecordIrnResponse,
     ValidationIssue,
 )
+from app.modules.tax_india.uqc_master import VALID_GST_UQC_CODES
 from app.modules.tax_india.validators import (
     VALID_STATE_CODES,
     parse_return_period,
@@ -139,7 +141,12 @@ async def build_einvoice_payload(
     inv = (
         await db.execute(
             select(Invoice)
-            .options(selectinload(Invoice.lines))
+            .options(
+                selectinload(Invoice.lines).selectinload(InvoiceLine.unit),
+                selectinload(Invoice.lines)
+                .selectinload(InvoiceLine.item)
+                .selectinload(InventoryItem.unit),
+            )
             .where(Invoice.id == invoice_id, Invoice.company_id == company.id)
         )
     ).scalar_one_or_none()
@@ -262,7 +269,16 @@ async def build_einvoice_payload(
                 )
             )
         is_servc = "Y" if hsn_cd.startswith("99") else "N"
-        unit = (ln.uqc_code or "NOS").strip().upper() or "NOS"
+        unit = (
+            (ln.uqc_code or "").strip().upper()
+            or (ln.unit.uqc_code.strip().upper() if ln.unit and ln.unit.uqc_code else "")
+            or (
+                ln.item.unit.uqc_code.strip().upper()
+                if ln.item and ln.item.unit and ln.item.unit.uqc_code
+                else ""
+            )
+            or "NOS"
+        )
         if is_servc == "Y" and unit != "NA":
             errors.append(
                 ValidationIssue(
@@ -272,6 +288,17 @@ async def build_einvoice_payload(
                     invoice_number=inv.invoice_number,
                     field=f"ItemList[{ln.line_no}].Unit",
                     message=f"SAC service line #{ln.line_no} must have Unit='NA'.",
+                )
+            )
+        elif unit not in VALID_GST_UQC_CODES:
+            errors.append(
+                ValidationIssue(
+                    code="INVALID_UQC",
+                    severity="ERROR",
+                    invoice_id=inv.id,
+                    invoice_number=inv.invoice_number,
+                    field=f"ItemList[{ln.line_no}].Unit",
+                    message=f"Line #{ln.line_no} has invalid GST UQC '{unit}'.",
                 )
             )
 

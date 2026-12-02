@@ -23,6 +23,7 @@ from app.models.inventory import (
     MovementReason,
     StockDirection,
     StockMovement,
+    UnitOfMeasure,
     ValuationMethod,
 )
 from app.models.invoicing import (
@@ -81,6 +82,7 @@ from app.modules.tax_india.tds_service import (
     cancel_tds_deduction_for_invoice,
     compute_tds_in_tx,
 )
+from app.modules.tax_india.uqc_master import validate_uqc_code
 from app.modules.tax_india.validators import get_indian_fy_quarter
 
 SYSTEM_LEDGER_NAMES: tuple[str, ...] = (
@@ -285,6 +287,7 @@ async def _load_invoice_detail(
             selectinload(Invoice.tds_section),
             selectinload(Invoice.lines).selectinload(InvoiceLine.item),
             selectinload(Invoice.lines).selectinload(InvoiceLine.godown),
+            selectinload(Invoice.lines).selectinload(InvoiceLine.unit),
             selectinload(Invoice.lines).selectinload(InvoiceLine.tax_slab),
         )
         .where(Invoice.id == invoice_id, Invoice.company_id == company.id)
@@ -320,6 +323,7 @@ def _serialize_invoice_detail(
         calc_lines_for_hsn.append(
             GstLineComputed(
                 hsn_sac_code=ln.hsn_sac_code,
+                uqc_code=ln.uqc_code,
                 quantity=quantize_money(ln.quantity),
                 unit_price=quantize_money(ln.unit_price),
                 gross_amount=quantize_money(taxable_a + quantize_money(ln.discount_amount)),
@@ -353,6 +357,8 @@ def _serialize_invoice_detail(
                 account_ledger_id=ln.account_ledger_id,
                 description=ln.description,
                 hsn_sac_code=ln.hsn_sac_code,
+                unit_id=ln.unit_id,
+                unit_symbol=ln.unit.symbol if ln.unit else None,
                 uqc_code=ln.uqc_code,
                 quantity=quantize_money(ln.quantity),
                 unit_price=quantize_money(ln.unit_price),
@@ -381,6 +387,7 @@ def _serialize_invoice_detail(
     hsn_rows = [
         HsnSummaryRowRead(
             hsn_sac_code=h.hsn_sac_code,
+            uqc_code=h.uqc_code,
             taxable_amount=h.taxable_amount,
             cgst_rate=h.cgst_rate,
             cgst_amount=h.cgst_amount,
@@ -506,10 +513,16 @@ async def _resolve_return_layers(
     ]
     sold = quantize_money(sum((lq for lq, _, _ in layers), ZERO))
 
-    prior_qtys = (
+    prior_rows = (
         await db.execute(
-            select(InvoiceLine.quantity)
+            select(
+                InvoiceLine.quantity,
+                InvoiceLine.unit_id,
+                UnitOfMeasure.base_unit_id,
+                UnitOfMeasure.conversion_factor,
+            )
             .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+            .outerjoin(UnitOfMeasure, InvoiceLine.unit_id == UnitOfMeasure.id)
             .where(
                 Invoice.company_id == company_id,
                 Invoice.original_invoice_id == original_invoice_id,
@@ -519,10 +532,21 @@ async def _resolve_return_layers(
                 InvoiceLine.item_id == item_id,
             )
         )
-    ).scalars().all()
-    already = quantize_money(
-        sum((quantize_money(x) for x in prior_qtys), ZERO) + already_in_this_note
-    )
+    ).all()
+    item_obj = await db.get(InventoryItem, item_id)
+    base_unit_id = item_obj.unit_id if item_obj is not None else None
+    prior_stock_qtys = [
+        quantize_money(
+            quantize_money(qty_v)
+            * (
+                quantize_money(conv_v)
+                if (uid is not None and base_unit_id is not None and buid == base_unit_id and conv_v is not None)
+                else Decimal("1.0000")
+            )
+        )
+        for qty_v, uid, buid, conv_v in prior_rows
+    ]
+    already = quantize_money(sum(prior_stock_qtys, ZERO) + already_in_this_note)
     if quantize_money(already + return_qty) > sold:
         raise InvalidVoucherError(
             f"Return qty {return_qty} exceeds sold {sold} minus already returned {already}."
@@ -599,20 +623,47 @@ async def _assert_item_return_qty_cap(
     already_in_this_note: Decimal = ZERO,
 ) -> None:
     """Caps cumulative Credit Note / Debit Note item quantity against original invoice."""
-    orig_qtys = (
+    item_obj = await db.get(InventoryItem, item_id)
+    base_unit_id = item_obj.unit_id if item_obj is not None else None
+
+    def _sum_stock_qtys(rows: list[tuple[Decimal, int | None, int | None, Decimal | None]]) -> Decimal:
+        total = ZERO
+        for qty_v, uid, buid, conv_v in rows:
+            factor = (
+                quantize_money(conv_v)
+                if (uid is not None and base_unit_id is not None and buid == base_unit_id and conv_v is not None)
+                else Decimal("1.0000")
+            )
+            total = quantize_money(total + quantize_money(quantize_money(qty_v) * factor))
+        return total
+
+    orig_rows = (
         await db.execute(
-            select(InvoiceLine.quantity).where(
+            select(
+                InvoiceLine.quantity,
+                InvoiceLine.unit_id,
+                UnitOfMeasure.base_unit_id,
+                UnitOfMeasure.conversion_factor,
+            )
+            .outerjoin(UnitOfMeasure, InvoiceLine.unit_id == UnitOfMeasure.id)
+            .where(
                 InvoiceLine.invoice_id == original_invoice_id,
                 InvoiceLine.item_id == item_id,
             )
         )
-    ).scalars().all()
-    orig_qty = quantize_money(sum((quantize_money(x) for x in orig_qtys), ZERO))
+    ).all()
+    orig_qty = _sum_stock_qtys(orig_rows)
 
-    prior_qtys = (
+    prior_rows = (
         await db.execute(
-            select(InvoiceLine.quantity)
+            select(
+                InvoiceLine.quantity,
+                InvoiceLine.unit_id,
+                UnitOfMeasure.base_unit_id,
+                UnitOfMeasure.conversion_factor,
+            )
             .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+            .outerjoin(UnitOfMeasure, InvoiceLine.unit_id == UnitOfMeasure.id)
             .where(
                 Invoice.company_id == company_id,
                 Invoice.original_invoice_id == original_invoice_id,
@@ -622,10 +673,8 @@ async def _assert_item_return_qty_cap(
                 InvoiceLine.item_id == item_id,
             )
         )
-    ).scalars().all()
-    already = quantize_money(
-        sum((quantize_money(x) for x in prior_qtys), ZERO) + already_in_this_note
-    )
+    ).all()
+    already = quantize_money(_sum_stock_qtys(prior_rows) + already_in_this_note)
     if quantize_money(already + return_qty) > orig_qty:
         raise InvalidVoucherError(
             f"Return qty {return_qty} exceeds original invoice qty {orig_qty} minus already returned {already}."
@@ -651,7 +700,7 @@ async def _post_invoice_internal(
 
     sys_ledgers = await _resolve_system_ledgers(db, company.id)
 
-    # Pre-load referenced items for all lines
+    # Pre-load referenced items and units for all lines
     item_ids = {ln.item_id for ln in invoice.lines if ln.item_id is not None}
     items_by_id: dict[int, InventoryItem] = {}
     if item_ids:
@@ -666,6 +715,28 @@ async def _post_invoice_internal(
             )
         ).scalars().all()
         items_by_id = {i.id: i for i in item_rows}
+
+    line_unit_ids = {ln.unit_id for ln in invoice.lines if ln.unit_id is not None}
+    units_by_id: dict[int, UnitOfMeasure] = {}
+    if line_unit_ids:
+        unit_rows = (
+            await db.execute(
+                select(UnitOfMeasure).where(
+                    UnitOfMeasure.company_id == company.id,
+                    UnitOfMeasure.id.in_(line_unit_ids),
+                )
+            )
+        ).scalars().all()
+        units_by_id = {u.id: u for u in unit_rows}
+
+    def _stock_qty_for_line(ln: InvoiceLine, item: InventoryItem) -> Decimal:
+        raw_qty = quantize_money(ln.quantity)
+        if ln.unit_id is None or ln.unit_id == item.unit_id:
+            return raw_qty
+        chosen = units_by_id.get(ln.unit_id)
+        if chosen is not None and chosen.base_unit_id == item.unit_id:
+            return quantize_money(raw_qty * quantize_money(chosen.conversion_factor))
+        return raw_qty
 
     # Aggregate double-entry legs by (ledger_id, side) -> (Decimal, list[str])
     gl_legs: dict[tuple[int, str], tuple[Decimal, list[str]]] = {}
@@ -710,12 +781,13 @@ async def _post_invoice_internal(
                     raise InvalidVoucherError(
                         f"Line #{ln.line_no} ({item.sku}): godown_id is required for GOODS."
                     )
+                stock_qty = _stock_qty_for_line(ln, item)
                 _mov, cogs = await inventory_service.issue_stock(
                     db,
                     company_id=company.id,
                     item=item,
                     godown_id=ln.godown_id,
-                    qty=quantize_money(ln.quantity),
+                    qty=stock_qty,
                     movement_date=invoice.invoice_date,
                     reason=MovementReason.SALE,
                     invoice_id=invoice.id,
@@ -804,7 +876,8 @@ async def _post_invoice_internal(
                         f"Line #{ln.line_no} ({item.sku}): GOODS lines post to the item's inventory "
                         "ledger; account_ledger_id override is not allowed in perpetual inventory."
                     )
-                landed_unit_cost = (cost_basis / qty).quantize(
+                stock_qty = _stock_qty_for_line(ln, item)
+                landed_unit_cost = (cost_basis / stock_qty).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
                 _lot, mov = await inventory_service.receive_stock(
@@ -812,7 +885,7 @@ async def _post_invoice_internal(
                     company_id=company.id,
                     item=item,
                     godown_id=ln.godown_id,
-                    qty=qty,
+                    qty=stock_qty,
                     unit_cost=landed_unit_cost,
                     received_date=invoice.invoice_date,
                     reason=MovementReason.PURCHASE,
@@ -958,7 +1031,11 @@ async def _post_invoice_internal(
                 quantize_money(ln.taxable_amount),
                 f"Sales Return ({ln.description[:40]})",
             )
-            qty_ret = quantize_money(ln.quantity)
+            qty_ret = (
+                _stock_qty_for_line(ln, item)
+                if item is not None
+                else quantize_money(ln.quantity)
+            )
             if item is not None and item.item_type == ItemType.GOODS.value:
                 if ln.godown_id is None:
                     raise InvalidVoucherError(
@@ -1093,7 +1170,11 @@ async def _post_invoice_internal(
         for ln in invoice.lines:
             item = items_by_id.get(ln.item_id) if ln.item_id is not None else None
             taxable = quantize_money(ln.taxable_amount)
-            qty_ret = quantize_money(ln.quantity)
+            qty_ret = (
+                _stock_qty_for_line(ln, item)
+                if item is not None
+                else quantize_money(ln.quantity)
+            )
             line_tax = quantize_money(
                 quantize_money(ln.cgst_amount)
                 + quantize_money(ln.sgst_amount)
@@ -1494,6 +1575,19 @@ async def create_invoice(
                     f"Account ledger(s) not found or inactive: {sorted(missing_lids)}"
                 )
 
+        unit_ids = {ln.unit_id for ln in payload.lines if ln.unit_id is not None}
+        units_by_id: dict[int, UnitOfMeasure] = {}
+        if unit_ids:
+            u_rows = (
+                await db.execute(
+                    select(UnitOfMeasure).where(
+                        UnitOfMeasure.company_id == company.id,
+                        UnitOfMeasure.id.in_(unit_ids),
+                    )
+                )
+            ).scalars().all()
+            units_by_id = {u.id: u for u in u_rows}
+
         calc_inputs: list[GstLineInput] = []
         resolved_meta: list[dict] = []
 
@@ -1576,11 +1670,73 @@ async def create_invoice(
                 if ln_in.hsn_sac_code and ln_in.hsn_sac_code.strip()
                 else (item.hsn_sac.code if item and item.hsn_sac else None)
             )
-            uqc = (
-                ln_in.uqc_code.strip().upper()
-                if ln_in.uqc_code and ln_in.uqc_code.strip()
-                else (item.unit.uqc_code if item else "NOS")
-            )
+            is_sac_line = bool(hsn_code and hsn_code.startswith("99"))
+
+            line_unit: UnitOfMeasure | None = None
+            if ln_in.unit_id is not None:
+                line_unit = units_by_id.get(ln_in.unit_id)
+                if line_unit is None:
+                    raise ResourceNotFoundError(
+                        f"Line #{idx}: UnitOfMeasure id={ln_in.unit_id} not found."
+                    )
+
+            eff_unit_id: int | None = None
+            if item is not None and item.item_type == ItemType.SERVICE.value:
+                if line_unit is not None and line_unit.uqc_code != "NA":
+                    raise AccountingError(
+                        f"Line #{idx}: SERVICE item '{item.sku}' requires NA unit.",
+                        status_code=422,
+                        error_code="INCOMPATIBLE_UNIT",
+                    )
+                eff_unit_id = line_unit.id if line_unit is not None else item.unit_id
+                if ln_in.uqc_code and ln_in.uqc_code.strip():
+                    uqc = validate_uqc_code(ln_in.uqc_code, is_service=True)
+                else:
+                    uqc = "NA"
+            elif item is not None:
+                if line_unit is not None:
+                    if (
+                        line_unit.id != item.unit_id
+                        and line_unit.base_unit_id != item.unit_id
+                    ):
+                        raise AccountingError(
+                            f"Line #{idx}: Unit '{line_unit.symbol}' ({line_unit.uqc_code}) is not "
+                            f"compatible with item '{item.sku}' base unit '{item.unit.symbol}'.",
+                            status_code=422,
+                            error_code="INCOMPATIBLE_UNIT",
+                        )
+                    eff_unit_id = line_unit.id
+                    raw_uqc = (
+                        ln_in.uqc_code.strip()
+                        if ln_in.uqc_code and ln_in.uqc_code.strip()
+                        else line_unit.uqc_code
+                    )
+                else:
+                    eff_unit_id = item.unit_id
+                    raw_uqc = (
+                        ln_in.uqc_code.strip()
+                        if ln_in.uqc_code and ln_in.uqc_code.strip()
+                        else item.unit.uqc_code
+                    )
+                uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
+            else:
+                if line_unit is not None and is_sac_line and line_unit.uqc_code != "NA":
+                    raise AccountingError(
+                        f"Line #{idx}: Services / SAC codes must use UQC 'NA', got '{line_unit.uqc_code}'.",
+                        status_code=422,
+                        error_code="INVALID_UQC_FOR_SERVICE",
+                    )
+                eff_unit_id = line_unit.id if line_unit is not None else None
+                raw_uqc = (
+                    ln_in.uqc_code.strip()
+                    if ln_in.uqc_code and ln_in.uqc_code.strip()
+                    else (
+                        line_unit.uqc_code
+                        if line_unit is not None
+                        else ("NA" if is_sac_line else "NOS")
+                    )
+                )
+                uqc = validate_uqc_code(raw_uqc, is_service=is_sac_line)
 
             calc_inputs.append(
                 GstLineInput(
@@ -1593,6 +1749,7 @@ async def create_invoice(
                     slab_igst_rate=slab.igst_rate if slab else ZERO,
                     slab_cess_rate=slab.cess_rate if slab else ZERO,
                     hsn_sac_code=hsn_code,
+                    uqc_code=uqc,
                 )
             )
             resolved_meta.append(
@@ -1603,6 +1760,7 @@ async def create_invoice(
                     "account_ledger_id": ln_in.account_ledger_id,
                     "description": desc,
                     "hsn_sac_code": hsn_code,
+                    "unit_id": eff_unit_id,
                     "uqc_code": uqc,
                     "tax_slab_id": slab.id if slab else None,
                     "is_itc_eligible": (
@@ -1659,6 +1817,7 @@ async def create_invoice(
                 account_ledger_id=meta["account_ledger_id"],
                 description=meta["description"],
                 hsn_sac_code=meta["hsn_sac_code"],
+                unit_id=meta["unit_id"],
                 uqc_code=meta["uqc_code"],
                 quantity=calc.quantity,
                 unit_price=calc.unit_price,

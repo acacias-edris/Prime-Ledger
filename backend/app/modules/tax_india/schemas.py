@@ -18,6 +18,13 @@ from app.models.tax_compliance import (
 from app.modules.tax_india.validators import validate_irn
 
 
+class GstUqcCodeRead(BaseModel):
+    code: str
+    label: str
+    category: str
+    default_decimals: int
+
+
 class GstTaxSlabCreate(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     name: str = Field(min_length=1, max_length=80)
@@ -147,6 +154,7 @@ class GstPreviewLineRead(BaseModel):
 
 class HsnSummaryRowRead(BaseModel):
     hsn_sac_code: str
+    uqc_code: str = "NOS"
     taxable_amount: MoneyStr
     cgst_rate: MoneyStr
     cgst_amount: MoneyStr

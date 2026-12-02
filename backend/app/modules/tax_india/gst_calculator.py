@@ -119,6 +119,7 @@ class GstLineInput:
     slab_igst_rate: Decimal = ZERO
     slab_cess_rate: Decimal = ZERO
     hsn_sac_code: str | None = None
+    uqc_code: str = "NOS"
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ class GstLineComputed:
     cess_amount: Decimal
     tax_amount: Decimal
     line_total: Decimal
+    uqc_code: str = "NOS"
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,7 @@ class HsnSummaryItem:
     cess_rate: Decimal
     cess_amount: Decimal
     total_tax: Decimal
+    uqc_code: str = "NOS"
 
 
 @dataclass(frozen=True)
@@ -254,6 +257,7 @@ def calculate_gst_line(
     supply_type: str,
     is_rcm: bool,
     hsn_sac_code: str | None = None,
+    uqc_code: str = "NOS",
 ) -> GstLineComputed:
     qty = quantize_money(quantity)
     price = quantize_money(unit_price)
@@ -339,8 +343,11 @@ def calculate_gst_line(
         taxable_amount if is_rcm else quantize_money(taxable_amount + tax_amount)
     )
 
+    norm_hsn = hsn_sac_code.strip().upper() if hsn_sac_code else None
+    norm_uqc = "NA" if (norm_hsn and norm_hsn.startswith("99")) else ((uqc_code or "NOS").strip().upper() or "NOS")
     return GstLineComputed(
-        hsn_sac_code=hsn_sac_code.strip().upper() if hsn_sac_code else None,
+        hsn_sac_code=norm_hsn,
+        uqc_code=norm_uqc,
         quantity=qty,
         unit_price=price,
         gross_amount=gross,
@@ -363,12 +370,15 @@ def calculate_gst_line(
 
 def build_hsn_summary(lines: Iterable[GstLineComputed]) -> list[HsnSummaryItem]:
     grouped: dict[
-        tuple[str, Decimal, Decimal, Decimal, Decimal],
+        tuple[str, str, Decimal, Decimal, Decimal, Decimal],
         dict[str, Decimal],
     ] = {}
     for ln in lines:
+        eff_hsn = ln.hsn_sac_code or "N/A"
+        eff_uqc = "NA" if eff_hsn.startswith("99") else ((ln.uqc_code or "NOS").strip().upper() or "NOS")
         key = (
-            ln.hsn_sac_code or "N/A",
+            eff_hsn,
+            eff_uqc,
             ln.cgst_rate,
             ln.sgst_rate,
             ln.igst_rate,
@@ -391,7 +401,7 @@ def build_hsn_summary(lines: Iterable[GstLineComputed]) -> list[HsnSummaryItem]:
         bucket["cess"] += ln.cess_amount
 
     items: list[HsnSummaryItem] = []
-    for (code, cgst_r, sgst_r, igst_r, cess_r), totals in grouped.items():
+    for (code, uqc, cgst_r, sgst_r, igst_r, cess_r), totals in grouped.items():
         cgst_a = quantize_money(totals["cgst"])
         sgst_a = quantize_money(totals["sgst"])
         igst_a = quantize_money(totals["igst"])
@@ -399,6 +409,7 @@ def build_hsn_summary(lines: Iterable[GstLineComputed]) -> list[HsnSummaryItem]:
         items.append(
             HsnSummaryItem(
                 hsn_sac_code=code,
+                uqc_code=uqc,
                 taxable_amount=quantize_money(totals["taxable"]),
                 cgst_rate=cgst_r,
                 cgst_amount=cgst_a,
@@ -444,6 +455,7 @@ def calculate_gst_invoice(
             supply_type=norm_supply,
             is_rcm=is_rcm,
             hsn_sac_code=ln.hsn_sac_code,
+            uqc_code=ln.uqc_code,
         )
         for ln in lines
     ]

@@ -42,6 +42,13 @@ export interface GstinValidationDTO {
   error: string | null
 }
 
+export interface GstUqcCodeDTO {
+  code: string
+  label: string
+  category: string
+  default_decimals: number
+}
+
 export interface UnitOfMeasureDTO {
   id: number
   company_id: number
@@ -49,7 +56,19 @@ export interface UnitOfMeasureDTO {
   formal_name: string
   uqc_code: string
   decimal_places: number
+  base_unit_id?: number | null
+  base_unit_symbol?: string | null
+  conversion_factor?: string
   is_active: boolean
+}
+
+export interface UnitOfMeasureCreatePayload {
+  symbol: string
+  formal_name: string
+  uqc_code: string
+  decimal_places: number
+  base_unit_id?: number | null
+  conversion_factor?: string
 }
 
 export interface GodownDTO {
@@ -217,6 +236,7 @@ export interface StockMovementDTO {
 
 export interface HsnSummaryRowDTO {
   hsn_sac_code: string
+  uqc_code?: string
   taxable_amount: string
   cgst_rate: string
   cgst_amount: string
@@ -272,6 +292,8 @@ export interface InvoiceLineDetailDTO {
   account_ledger_id: number | null
   description: string
   hsn_sac_code: string | null
+  unit_id?: number | null
+  unit_symbol?: string | null
   uqc_code: string
   quantity: string
   unit_price: string
@@ -386,6 +408,7 @@ export interface InvoiceCreatePayload {
     account_ledger_id?: number | null
     description?: string | null
     hsn_sac_code?: string | null
+    unit_id?: number | null
     uqc_code?: string | null
     quantity: string
     unit_price: string
@@ -401,6 +424,7 @@ export interface InvoiceCreatePayload {
 export const GST_INVENTORY_KEYS = {
   all: ['gst-inventory'] as const,
   slabs: () => [...GST_INVENTORY_KEYS.all, 'slabs'] as const,
+  uqcCodes: () => [...GST_INVENTORY_KEYS.all, 'uqc-codes'] as const,
   hsnSac: (params?: { q?: string; code_type?: HsnSacType }) =>
     [...GST_INVENTORY_KEYS.all, 'hsn-sac', params ?? {}] as const,
   units: () => [...GST_INVENTORY_KEYS.all, 'units'] as const,
@@ -423,12 +447,18 @@ export const GST_INVENTORY_KEYS = {
 
 export const gstInventoryApi = {
   getTaxSlabs: () => requestJson<GstTaxSlabDTO[]>('/tax/india/slabs'),
+  getUqcCodes: () => requestJson<GstUqcCodeDTO[]>('/tax/india/uqc-codes'),
   getHsnSacCodes: (params?: { q?: string; code_type?: HsnSacType }) =>
     requestJson<HsnSacCodeDTO[]>(`/tax/india/hsn-sac${buildQuery(params ?? {})}`),
   validateGstin: (gstin: string) =>
     requestJson<GstinValidationDTO>(`/tax/india/validate-gstin/${encodeURIComponent(gstin)}`),
 
   getUnits: () => requestJson<UnitOfMeasureDTO[]>('/inventory/units'),
+  createUnit: (payload: UnitOfMeasureCreatePayload) =>
+    requestJson<UnitOfMeasureDTO>('/inventory/units', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getGodowns: () => requestJson<GodownDTO[]>('/inventory/godowns'),
   createGodown: (payload: GodownCreatePayload) =>
     requestJson<GodownDTO>('/inventory/godowns', {
@@ -510,10 +540,28 @@ export function useHsnSacCodes(params?: { q?: string; code_type?: HsnSacType }) 
   })
 }
 
+export function useGstUqcCodes() {
+  return useQuery({
+    queryKey: GST_INVENTORY_KEYS.uqcCodes(),
+    queryFn: gstInventoryApi.getUqcCodes,
+    staleTime: 1000 * 60 * 60,
+  })
+}
+
 export function useUnits() {
   return useQuery({
     queryKey: GST_INVENTORY_KEYS.units(),
     queryFn: gstInventoryApi.getUnits,
+  })
+}
+
+export function useCreateUnit() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: gstInventoryApi.createUnit,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: GST_INVENTORY_KEYS.all })
+    },
   })
 }
 

@@ -33,6 +33,7 @@ import {
   useInvoiceDetail,
   useInvoices,
   useTaxSlabs,
+  useUnits,
   type InvoiceDetailDTO,
   type InvoiceType,
 } from '../../api/gstInventory'
@@ -48,6 +49,7 @@ import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
 import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
+import { UqcCombobox } from '../../components/ui/UqcCombobox'
 
 export const INVOICE_BUILDER_FORM_ID = 'ledgerprime-invoice-builder-form'
 
@@ -72,6 +74,7 @@ const invoiceLineFormSchema = z.object({
   godown_id: z.string(),
   description: z.string().trim().min(1, 'Description is required').max(255),
   hsn_sac_code: z.string().trim().max(8),
+  unit_id: z.string(),
   uqc_code: z.string().trim().max(16),
   quantity: positiveDecimalSchema,
   unit_price: nonNegDecimalSchema,
@@ -147,6 +150,7 @@ export function InvoiceBuilderPage({
   const itemsQuery = useInventoryItems()
   const godownsQuery = useGodowns()
   const slabsQuery = useTaxSlabs()
+  const unitsQuery = useUnits()
   const tdsSectionsQuery = useTdsSections(true)
   const postedInvoicesQuery = useInvoices({ status: 'POSTED' })
   const [selectedOriginalId, setSelectedOriginalId] = useState<number | null>(initialOriginalId)
@@ -182,6 +186,7 @@ export function InvoiceBuilderPage({
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data])
   const godowns = useMemo(() => godownsQuery.data ?? [], [godownsQuery.data])
   const slabs = useMemo(() => slabsQuery.data ?? [], [slabsQuery.data])
+  const units = useMemo(() => unitsQuery.data ?? [], [unitsQuery.data])
   const tdsSections = useMemo(() => tdsSectionsQuery.data ?? [], [tdsSectionsQuery.data])
   const defaultGodown = useMemo(
     () => godowns.find((g) => g.is_default) ?? godowns[0],
@@ -220,6 +225,7 @@ export function InvoiceBuilderPage({
           godown_id: defaultGodown ? String(defaultGodown.id) : '',
           description: '',
           hsn_sac_code: '',
+          unit_id: '',
           uqc_code: 'NOS',
           quantity: '1.00',
           unit_price: '0.00',
@@ -302,6 +308,7 @@ export function InvoiceBuilderPage({
             firstLn?.description ??
             `Purchase from ${prefillDraftPurchase.supplier_name}`,
           hsn_sac_code: firstLn?.hsn_sac_code ?? '',
+          unit_id: '',
           uqc_code: firstLn?.uqc_code ?? 'NOS',
           quantity: firstLn?.quantity ?? '1.0000',
           unit_price: firstLn?.unit_price ?? prefillDraftPurchase.taxable_value,
@@ -354,6 +361,7 @@ export function InvoiceBuilderPage({
         godown_id: ln.godown_id ? String(ln.godown_id) : '',
         description: ln.description,
         hsn_sac_code: ln.hsn_sac_code ?? '',
+        unit_id: ln.unit_id ? String(ln.unit_id) : '',
         uqc_code: ln.uqc_code,
         quantity: ln.quantity,
         unit_price: ln.unit_price,
@@ -479,11 +487,19 @@ export function InvoiceBuilderPage({
     (index: number, itemIdStr: string) => {
       setValue(`lines.${index}.item_id`, itemIdStr)
       const item = items.find((i) => String(i.id) === itemIdStr)
-      if (!item) return
+      if (!item) {
+        setValue(`lines.${index}.unit_id`, '')
+        setValue(`lines.${index}.uqc_code`, 'NOS')
+        return
+      }
 
       setValue(`lines.${index}.description`, item.name, { shouldValidate: true })
       setValue(`lines.${index}.hsn_sac_code`, item.hsn_sac_code ?? '')
-      setValue(`lines.${index}.uqc_code`, item.unit_uqc)
+      setValue(`lines.${index}.unit_id`, String(item.unit_id))
+      setValue(
+        `lines.${index}.uqc_code`,
+        item.item_type === 'SERVICE' ? 'NA' : item.unit_uqc,
+      )
       if (item.default_tax_slab_id) {
         setValue(`lines.${index}.tax_slab_id`, String(item.default_tax_slab_id))
       }
@@ -719,7 +735,10 @@ export function InvoiceBuilderPage({
           godown_id: ln.godown_id ? Number(ln.godown_id) : null,
           description: ln.description,
           hsn_sac_code: ln.hsn_sac_code || null,
-          uqc_code: ln.uqc_code || 'NOS',
+          unit_id: ln.unit_id ? Number(ln.unit_id) : null,
+          uqc_code: (ln.hsn_sac_code ?? '').trim().startsWith('99')
+            ? 'NA'
+            : ln.uqc_code || 'NOS',
           quantity: fromScaledInt(toScaledInt(ln.quantity), 4),
           unit_price: fromScaledInt(toScaledInt(ln.unit_price), 4),
           discount_pct:
@@ -1142,6 +1161,7 @@ export function InvoiceBuilderPage({
                   godown_id: defaultGodown ? String(defaultGodown.id) : '',
                   description: '',
                   hsn_sac_code: '',
+                  unit_id: '',
                   uqc_code: 'NOS',
                   quantity: '1.00',
                   unit_price: '0.00',
@@ -1158,13 +1178,14 @@ export function InvoiceBuilderPage({
           </CardHeader>
 
           <div className="table-scroll">
-            <table className="w-full min-w-[1080px] border-collapse text-left text-[13px]">
+            <table className="w-full min-w-[1220px] border-collapse text-left text-[13px]">
               <thead className="bg-table-header">
                 <tr className="h-9 border-b border-border-row text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text">
                   <th className="w-[220px] px-3 py-2">Item / Description</th>
                   <th className="w-[150px] px-2.5 py-2">Godown</th>
                   <th className="w-[90px] px-2.5 py-2">HSN/SAC</th>
                   <th className="w-[96px] px-2.5 py-2 text-right">Qty</th>
+                  <th className="w-[164px] px-2.5 py-2">Unit (UQC)</th>
                   <th className="w-[116px] px-2.5 py-2 text-right">Rate (₹)</th>
                   <th className="w-[138px] px-2.5 py-2 text-right">Discount</th>
                   <th className="w-[116px] px-2.5 py-2">GST Slab</th>
@@ -1260,12 +1281,19 @@ export function InvoiceBuilderPage({
                           type="text"
                           aria-label={`Line ${idx + 1} HSN/SAC`}
                           placeholder="8544"
-                          {...register(`lines.${idx}.hsn_sac_code`)}
+                          {...register(`lines.${idx}.hsn_sac_code`, {
+                            onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                              if (
+                                !selectedItem &&
+                                e.target.value.trim().startsWith('99')
+                              ) {
+                                setValue(`lines.${idx}.unit_id`, '')
+                                setValue(`lines.${idx}.uqc_code`, 'NA')
+                              }
+                            },
+                          })}
                           className="h-9 w-full rounded-sm border border-border-input bg-surface px-2 code-mono text-[12.5px] text-primary-text"
                         />
-                        <p className="mt-1 code-mono text-[11px] text-muted-text">
-                          UQC: {rowVals?.uqc_code || 'NOS'}
-                        </p>
                       </td>
 
                       <td className="px-2.5 py-2.5">
@@ -1282,6 +1310,93 @@ export function InvoiceBuilderPage({
                         {lineErr?.quantity ? (
                           <p className="mt-1 text-[11px] text-danger">{lineErr.quantity.message}</p>
                         ) : null}
+                      </td>
+
+                      <td className="px-2.5 py-2.5">
+                        {selectedItem ? (
+                          selectedItem.item_type === 'SERVICE' ? (
+                            <div className="flex h-9 items-center justify-between rounded-sm border border-border-subtle bg-muted px-2.5 text-[12px] text-muted-text">
+                              <span className="code-mono font-semibold text-primary-text">NA</span>
+                              <span>Service</span>
+                            </div>
+                          ) : (
+                            (() => {
+                              const primaryUnit = units.find(
+                                (u) => u.id === selectedItem.unit_id,
+                              )
+                              const compoundUnits = units.filter(
+                                (u) => u.base_unit_id === selectedItem.unit_id,
+                              )
+                              const compatibleUnits = primaryUnit
+                                ? [primaryUnit, ...compoundUnits]
+                                : compoundUnits
+                              const chosenUnit = units.find(
+                                (u) => String(u.id) === (rowVals?.unit_id || String(selectedItem.unit_id)),
+                              )
+
+                              if (compatibleUnits.length > 1) {
+                                return (
+                                  <div>
+                                    <select
+                                      aria-label={`Line ${idx + 1} Unit`}
+                                      value={rowVals?.unit_id || String(selectedItem.unit_id)}
+                                      onChange={(e) => {
+                                        const nextUnit = compatibleUnits.find(
+                                          (u) => String(u.id) === e.target.value,
+                                        )
+                                        setValue(`lines.${idx}.unit_id`, e.target.value)
+                                        if (nextUnit) {
+                                          setValue(`lines.${idx}.uqc_code`, nextUnit.uqc_code)
+                                        }
+                                      }}
+                                      className="h-9 w-full rounded-sm border border-border-input bg-surface px-2 text-[12.5px] text-primary-text"
+                                    >
+                                      {compatibleUnits.map((u) => (
+                                        <option key={u.id} value={u.id}>
+                                          {u.symbol} ({u.uqc_code})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {chosenUnit?.base_unit_id === selectedItem.unit_id &&
+                                    chosenUnit.conversion_factor ? (
+                                      <p className="mt-1 code-mono text-[10.5px] text-muted-text">
+                                        1 {chosenUnit.symbol} = {chosenUnit.conversion_factor}{' '}
+                                        {selectedItem.unit_symbol}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                )
+                              }
+
+                              return (
+                                <div className="flex h-9 items-center justify-between rounded-sm border border-border-subtle bg-muted px-2.5 text-[12px] text-primary-text">
+                                  <span className="truncate font-medium">
+                                    {selectedItem.unit_symbol}
+                                  </span>
+                                  <span className="code-mono text-[11px] font-semibold text-accent">
+                                    {selectedItem.unit_uqc}
+                                  </span>
+                                </div>
+                              )
+                            })()
+                          )
+                        ) : (rowVals?.hsn_sac_code ?? '').trim().startsWith('99') ? (
+                          <div className="flex h-9 items-center justify-between rounded-sm border border-border-subtle bg-muted px-2.5 text-[12px] text-muted-text">
+                            <span className="code-mono font-semibold text-primary-text">NA</span>
+                            <span>SAC Service</span>
+                          </div>
+                        ) : (
+                          <UqcCombobox
+                            compact
+                            excludeNA
+                            ariaLabel={`Line ${idx + 1} GST UQC`}
+                            value={rowVals?.uqc_code || 'NOS'}
+                            onChange={(code) => {
+                              setValue(`lines.${idx}.unit_id`, '')
+                              setValue(`lines.${idx}.uqc_code`, code)
+                            }}
+                          />
+                        )}
                       </td>
 
                       <td className="px-2.5 py-2.5">

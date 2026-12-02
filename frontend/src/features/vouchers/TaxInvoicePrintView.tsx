@@ -1,10 +1,7 @@
 import { AlertTriangle, ArrowLeft, Printer, RefreshCw } from 'lucide-react'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
-import {
-  formatQuantityWithDecimals,
-  formatTaxRateLabel,
-  getGstStateName,
-} from '../../lib/gstMath'
+import { formatTaxRateLabel, getGstStateName } from '../../lib/gstMath'
+import { formatDecimalQty, GST_UQC_BY_CODE } from '../../lib/gstUqc'
 import { toScaledInt } from '../../lib/decimal'
 import { useInvoiceDetail } from '../../api/gstInventory'
 import { Badge } from '../../components/ui/Badge'
@@ -262,8 +259,15 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
                     {ln.hsn_sac_code ?? '—'}
                   </td>
                   <td className="border-r border-border-subtle px-2 py-2 text-right code-mono">
-                    {formatQuantityWithDecimals(ln.quantity, 2)}{' '}
-                    <span className="text-[10.5px] text-muted-text">{ln.uqc_code}</span>
+                    {formatDecimalQty(
+                      ln.quantity,
+                      GST_UQC_BY_CODE[ln.uqc_code]?.defaultDecimals ?? 2,
+                    )}{' '}
+                    <span className="text-[10.5px] text-muted-text">
+                      {ln.unit_symbol && ln.unit_symbol.toUpperCase() !== ln.uqc_code
+                        ? `${ln.unit_symbol} (${ln.uqc_code})`
+                        : ln.uqc_code}
+                    </span>
                   </td>
                   <td className="border-r border-border-subtle px-2 py-2 text-right code-mono">
                     {formatCurrency(ln.unit_price, { showSymbol: false })}
@@ -315,6 +319,7 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
             <thead className="bg-table-header">
               <tr className="border-b border-border-strong font-semibold uppercase tracking-[0.04em] text-muted-text">
                 <th className="border-r border-border-subtle px-2.5 py-1.5 text-left">HSN/SAC</th>
+                <th className="border-r border-border-subtle px-2.5 py-1.5 text-left">UQC</th>
                 <th className="border-r border-border-subtle px-2.5 py-1.5 text-right">
                   Taxable Value (₹)
                 </th>
@@ -326,9 +331,12 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
             </thead>
             <tbody>
               {inv.hsn_summary.map((h, i) => (
-                <tr key={`${h.hsn_sac_code}-${i}`} className="border-b border-border-row">
+                <tr key={`${h.hsn_sac_code}-${h.uqc_code ?? ''}-${i}`} className="border-b border-border-row">
                   <td className="border-r border-border-subtle px-2.5 py-1.5 code-mono font-medium">
                     {h.hsn_sac_code}
+                  </td>
+                  <td className="border-r border-border-subtle px-2.5 py-1.5 code-mono text-muted-text">
+                    {h.uqc_code ?? (h.hsn_sac_code.startsWith('99') ? 'NA' : 'NOS')}
                   </td>
                   <td className="border-r border-border-subtle px-2.5 py-1.5 text-right code-mono">
                     {formatCurrency(h.taxable_amount, { showSymbol: false })}

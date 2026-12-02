@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.core.money import ZERO, quantize_money
 from app.models.company import Company
 from app.models.gst import HsnSacCode, HsnSacType
+from app.models.inventory import InventoryItem
 from app.models.invoicing import Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SupplyType
 from app.models.ledger import AccountGroup, Ledger
 from app.modules.ledger.exceptions import AccountingError
@@ -21,6 +22,7 @@ from app.modules.tax_india.schemas import (
     Gstr1ValidationResult,
     ValidationIssue,
 )
+from app.modules.tax_india.uqc_master import VALID_GST_UQC_CODES
 from app.modules.tax_india.validators import (
     VALID_STATE_CODES,
     parse_return_period,
@@ -56,13 +58,29 @@ def _is_outward_invoice(
     return any(tok in gname for tok in ("debtor", "customer", "receivable"))
 
 
+def _line_uqc(ln: InvoiceLine) -> str:
+    raw = (ln.uqc_code or "").strip().upper()
+    if raw:
+        return raw
+    if ln.unit is not None and ln.unit.uqc_code:
+        return ln.unit.uqc_code.strip().upper()
+    if ln.item is not None and ln.item.unit is not None and ln.item.unit.uqc_code:
+        return ln.item.unit.uqc_code.strip().upper()
+    return "NOS"
+
+
 async def _load_outward_dataset(
     db: AsyncSession, company: Company, period: str
 ) -> tuple[list[Invoice], dict[str, HsnSacCode]]:
     period_start, period_end = parse_return_period(period)
     stmt = (
         select(Invoice)
-        .options(selectinload(Invoice.lines))
+        .options(
+            selectinload(Invoice.lines).selectinload(InvoiceLine.unit),
+            selectinload(Invoice.lines)
+            .selectinload(InvoiceLine.item)
+            .selectinload(InventoryItem.unit),
+        )
         .where(
             Invoice.company_id == company.id,
             Invoice.invoice_date >= period_start,
@@ -246,7 +264,8 @@ def _validate_outward_invoices(
             is_sac = code.startswith("99") or (
                 master is not None and master.code_type == HsnSacType.SAC.value
             )
-            if is_sac and (ln.uqc_code or "").strip().upper() != "NA":
+            eff_uqc = _line_uqc(ln)
+            if is_sac and eff_uqc != "NA":
                 errors.append(
                     ValidationIssue(
                         code="SAC_INVALID_UQC",
@@ -255,6 +274,17 @@ def _validate_outward_invoices(
                         invoice_number=inv.invoice_number,
                         field=f"lines[{ln.line_no}].uqc_code",
                         message=f"SAC service line #{ln.line_no} ({code}) must use uqc='NA'.",
+                    )
+                )
+            elif eff_uqc not in VALID_GST_UQC_CODES:
+                errors.append(
+                    ValidationIssue(
+                        code="INVALID_UQC",
+                        severity="ERROR",
+                        invoice_id=inv.id,
+                        invoice_number=inv.invoice_number,
+                        field=f"lines[{ln.line_no}].uqc_code",
+                        message=f"Line #{ln.line_no} has invalid GST UQC '{eff_uqc}'.",
                     )
                 )
 
@@ -476,7 +506,8 @@ def _build_gstr1_payload_and_totals(
             is_sac = hsn_sc.startswith("99") or (
                 master is not None and master.code_type == HsnSacType.SAC.value
             )
-            uqc = "NA" if is_sac else ((ln.uqc_code or "NOS").strip().upper() or "NOS")
+            raw_uqc = _line_uqc(ln)
+            uqc = "NA" if is_sac else (raw_uqc if raw_uqc in VALID_GST_UQC_CODES else "NOS")
             qty_val = ZERO if is_sac else (quantize_money(ln.quantity) * m)
             rt = quantize_money(
                 quantize_money(ln.cgst_rate)

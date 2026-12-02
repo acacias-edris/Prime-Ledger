@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import MONEY_QUANT, ZERO, quantize_money
-from app.models.gst import GstTaxSlab, HsnSacCode
+from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
 from app.models.inventory import (
     FifoLotAllocation,
     Godown,
@@ -53,6 +53,7 @@ from app.modules.ledger.service import (
     _get_company,
     _is_sqlite_busy,
 )
+from app.modules.tax_india.uqc_master import validate_uqc_code
 
 
 def _serialize_item(item: InventoryItem) -> InventoryItemRead:
@@ -84,6 +85,62 @@ def _serialize_item(item: InventoryItem) -> InventoryItemRead:
     )
 
 
+def _serialize_unit(
+    uom: UnitOfMeasure, units_by_id: dict[int, UnitOfMeasure] | None = None
+) -> UnitOfMeasureRead:
+    base_sym: str | None = None
+    if uom.base_unit_id is not None and units_by_id is not None:
+        base_obj = units_by_id.get(uom.base_unit_id)
+        if base_obj is not None:
+            base_sym = base_obj.symbol
+    return UnitOfMeasureRead(
+        id=uom.id,
+        company_id=uom.company_id,
+        symbol=uom.symbol,
+        formal_name=uom.formal_name,
+        uqc_code=uom.uqc_code,
+        decimal_places=uom.decimal_places,
+        base_unit_id=uom.base_unit_id,
+        base_unit_symbol=base_sym,
+        conversion_factor=quantize_money(uom.conversion_factor),
+        is_active=uom.is_active,
+    )
+
+
+async def _resolve_na_service_unit(
+    db: AsyncSession, company_id: int
+) -> UnitOfMeasure:
+    stmt = (
+        select(UnitOfMeasure)
+        .where(
+            UnitOfMeasure.company_id == company_id,
+            UnitOfMeasure.uqc_code == "NA",
+            UnitOfMeasure.is_active.is_(True),
+        )
+        .order_by(UnitOfMeasure.id.asc())
+    )
+    existing = list((await db.execute(stmt)).scalars().all())
+    if existing:
+        for u in existing:
+            if u.symbol == "Svc":
+                return u
+        return existing[0]
+
+    na_uom = UnitOfMeasure(
+        company_id=company_id,
+        symbol="Svc",
+        formal_name="Service (Not Applicable)",
+        uqc_code="NA",
+        decimal_places=0,
+        base_unit_id=None,
+        conversion_factor=Decimal("1.0000"),
+        is_active=True,
+    )
+    db.add(na_uom)
+    await db.flush()
+    return na_uom
+
+
 async def list_units(
     db: AsyncSession, *, company_id: int | None = None
 ) -> list[UnitOfMeasureRead]:
@@ -94,7 +151,8 @@ async def list_units(
         .order_by(UnitOfMeasure.symbol.asc())
     )
     rows = list((await db.execute(stmt)).scalars().all())
-    return [UnitOfMeasureRead.model_validate(r) for r in rows]
+    by_id = {r.id: r for r in rows}
+    return [_serialize_unit(r, by_id) for r in rows]
 
 
 async def create_unit(
@@ -103,17 +161,34 @@ async def create_unit(
     *,
     company_id: int | None = None,
 ) -> UnitOfMeasureRead:
+    norm_uqc = validate_uqc_code(payload.uqc_code)
     await begin_write_transaction(db)
+    base_unit: UnitOfMeasure | None = None
     try:
         company = await _get_company(db, company_id)
         await _acquire_company_write_lock(db, company.id)
+
+        conv_factor = quantize_money(payload.conversion_factor)
+        if conv_factor <= ZERO:
+            raise InvalidVoucherError("conversion_factor must be > 0.")
+
+        if payload.base_unit_id is not None:
+            base_unit = await db.get(UnitOfMeasure, payload.base_unit_id)
+            if base_unit is None or base_unit.company_id != company.id or not base_unit.is_active:
+                raise ResourceNotFoundError(
+                    f"Base unit id={payload.base_unit_id} not found for company."
+                )
+        else:
+            conv_factor = Decimal("1.0000")
 
         uom = UnitOfMeasure(
             company_id=company.id,
             symbol=payload.symbol.strip(),
             formal_name=payload.formal_name.strip(),
-            uqc_code=payload.uqc_code.strip().upper(),
+            uqc_code=norm_uqc,
             decimal_places=payload.decimal_places,
+            base_unit_id=payload.base_unit_id,
+            conversion_factor=conv_factor,
             is_active=True,
         )
         db.add(uom)
@@ -136,7 +211,9 @@ async def create_unit(
         await db.rollback()
         raise
     reloaded = await db.get(UnitOfMeasure, uom_pk)
-    return UnitOfMeasureRead.model_validate(reloaded)
+    assert reloaded is not None
+    units_map = {base_unit.id: base_unit} if base_unit is not None else {}
+    return _serialize_unit(reloaded, units_map)
 
 
 async def list_godowns(
@@ -284,13 +361,27 @@ async def create_item(
             ],
         )
 
+        eff_unit_id = payload.unit_id
+        hsn_obj = (
+            await db.get(HsnSacCode, payload.hsn_sac_id)
+            if payload.hsn_sac_id is not None
+            else None
+        )
+        is_sac_hsn = hsn_obj is not None and (
+            hsn_obj.code.strip().startswith("99")
+            or hsn_obj.code_type == HsnSacType.SAC.value
+        )
+        if payload.item_type == ItemType.SERVICE or is_sac_hsn:
+            na_unit = await _resolve_na_service_unit(db, company.id)
+            eff_unit_id = na_unit.id
+
         item = InventoryItem(
             company_id=company.id,
             sku=payload.sku.strip().upper(),
             name=payload.name.strip(),
             item_type=payload.item_type.value,
             valuation_method=payload.valuation_method.value,
-            unit_id=payload.unit_id,
+            unit_id=eff_unit_id,
             hsn_sac_id=payload.hsn_sac_id,
             default_tax_slab_id=payload.default_tax_slab_id,
             sales_ledger_id=payload.sales_ledger_id,
@@ -414,6 +505,19 @@ async def update_item(
                 setattr(item, key, val.value if isinstance(val, ValuationMethod) else str(val))
             else:
                 setattr(item, key, val)
+
+        eff_hsn = (
+            await db.get(HsnSacCode, item.hsn_sac_id)
+            if item.hsn_sac_id is not None
+            else None
+        )
+        is_sac_hsn = eff_hsn is not None and (
+            eff_hsn.code.strip().startswith("99")
+            or eff_hsn.code_type == HsnSacType.SAC.value
+        )
+        if item.item_type == ItemType.SERVICE.value or is_sac_hsn:
+            na_unit = await _resolve_na_service_unit(db, company.id)
+            item.unit_id = na_unit.id
 
         item_pk = item.id
         await db.commit()

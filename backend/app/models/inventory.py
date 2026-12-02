@@ -63,6 +63,14 @@ class UnitOfMeasure(Base):
             "decimal_places >= 0 AND decimal_places <= 4",
             name="valid_uom_decimal_places",
         ),
+        CheckConstraint(
+            "conversion_factor > 0",
+            name="valid_uom_conversion_factor",
+        ),
+        CheckConstraint(
+            "base_unit_id IS NULL OR base_unit_id != id",
+            name="uom_no_self_base_unit",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -71,9 +79,20 @@ class UnitOfMeasure(Base):
     )
     symbol: Mapped[str] = mapped_column(String(16), nullable=False)
     formal_name: Mapped[str] = mapped_column(String(64), nullable=False)
-    uqc_code: Mapped[str] = mapped_column(String(16), nullable=False, default="NOS")
+    uqc_code: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="NOS", server_default="NOS"
+    )
     decimal_places: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=0
+    )
+    base_unit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("units_of_measure.id", ondelete="RESTRICT"), nullable=True
+    )
+    conversion_factor: Mapped[Decimal] = mapped_column(
+        MoneyNumeric18_4,
+        nullable=False,
+        default=Decimal("1.0000"),
+        server_default="1.0000",
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import {
@@ -13,6 +13,7 @@ import {
   MapPin,
   Package,
   Plus,
+  Ruler,
   Warehouse,
   X,
 } from 'lucide-react'
@@ -20,12 +21,15 @@ import { cn } from '../../lib/cn'
 import { DECIMAL_INPUT_REGEX, fromScaledInt, toScaledInt } from '../../lib/decimal'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
 import { formatQuantityWithDecimals, INDIAN_GST_STATES } from '../../lib/gstMath'
+import { GST_UQC_CATALOG, type GstUqcCategory } from '../../lib/gstUqc'
 import { useLedgers } from '../../hooks/useAccounting'
 import {
   useCreateGodown,
   useCreateInventoryItem,
+  useCreateUnit,
   useGodowns,
   useGodownStock,
+  useGstUqcCodes,
   useHsnSacCodes,
   useInventoryItems,
   useItemLots,
@@ -53,6 +57,7 @@ import {
 import { Drawer } from '../../components/ui/Drawer'
 import { Input } from '../../components/ui/Input'
 import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
+import { UqcCombobox } from '../../components/ui/UqcCombobox'
 
 type InventoryTab = 'summary' | 'items' | 'godowns' | 'lots-ledger'
 
@@ -116,10 +121,22 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
   const [godownModalOpen, setGodownModalOpen] = useState(false)
   const [godownServerError, setGodownServerError] = useState<string | null>(null)
 
+  // Unit Modal state
+  const [unitModalOpen, setUnitModalOpen] = useState(false)
+  const [unitServerError, setUnitServerError] = useState<string | null>(null)
+  const [unitSymbol, setUnitSymbol] = useState('')
+  const [unitFormalName, setUnitFormalName] = useState('')
+  const [unitUqcCode, setUnitUqcCode] = useState('NOS')
+  const [unitDecimals, setUnitDecimals] = useState('0')
+  const [unitIsCompound, setUnitIsCompound] = useState(false)
+  const [unitBaseId, setUnitBaseId] = useState('')
+  const [unitConversionFactor, setUnitConversionFactor] = useState('12')
+
   const summaryQuery = useStockSummary(lowStockOnly)
   const itemsQuery = useInventoryItems()
   const godownsQuery = useGodowns()
   const unitsQuery = useUnits()
+  const uqcCodesQuery = useGstUqcCodes()
   const hsnQuery = useHsnSacCodes()
   const slabsQuery = useTaxSlabs()
   const ledgersQuery = useLedgers()
@@ -128,12 +145,32 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data])
   const godowns = useMemo(() => godownsQuery.data ?? [], [godownsQuery.data])
   const units = useMemo(() => unitsQuery.data ?? [], [unitsQuery.data])
+  const uqcCatalog = useMemo(() => {
+    const apiData = uqcCodesQuery.data
+    if (!apiData || apiData.length === 0) return GST_UQC_CATALOG
+    return apiData.map((entry) => ({
+      code: entry.code,
+      label: entry.label,
+      category: entry.category as GstUqcCategory,
+      defaultDecimals: entry.default_decimals,
+    }))
+  }, [uqcCodesQuery.data])
   const hsnCodes = useMemo(() => hsnQuery.data ?? [], [hsnQuery.data])
   const slabs = useMemo(() => slabsQuery.data ?? [], [slabsQuery.data])
   const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
 
   const effectiveItemId =
     selectedItemId ?? items.find((i) => i.item_type === 'GOODS')?.id ?? items[0]?.id ?? null
+
+  const selectedLotItem = useMemo(
+    () => items.find((i) => i.id === effectiveItemId) ?? null,
+    [effectiveItemId, items],
+  )
+  const selectedLotUnitDecimals = useMemo(() => {
+    const u = units.find((unit) => unit.id === selectedLotItem?.unit_id)
+    return u?.decimal_places ?? 2
+  }, [selectedLotItem, units])
+  const selectedLotUnitSymbol = selectedLotItem?.unit_symbol ?? ''
 
   const lotsQuery = useItemLots(effectiveItemId, {
     godownId: lotGodownFilter,
@@ -144,12 +181,14 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
   const createItem = useCreateInventoryItem()
   const updateItem = useUpdateInventoryItem()
   const createGodown = useCreateGodown()
+  const createUnit = useCreateUnit()
 
   const {
     register: registerItem,
     control: itemControl,
     handleSubmit: handleSubmitItem,
     reset: resetItem,
+    setValue: setItemValue,
     formState: { errors: itemErrors },
   } = useForm<ItemFormInput, unknown, ItemFormOutput>({
     resolver: zodResolver(itemFormSchema),
@@ -186,6 +225,74 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
       is_default: false,
     },
   })
+
+  const watchedItemType = useWatch({ control: itemControl, name: 'item_type' })
+  const watchedItemHsnId = useWatch({ control: itemControl, name: 'hsn_sac_id' })
+  const selectedItemHsn = useMemo(
+    () => hsnCodes.find((h) => String(h.id) === watchedItemHsnId) ?? null,
+    [hsnCodes, watchedItemHsnId],
+  )
+  const isServiceOrSacItem =
+    watchedItemType === 'SERVICE' ||
+    selectedItemHsn?.code_type === 'SAC' ||
+    Boolean(selectedItemHsn?.code?.startsWith('99'))
+
+  const openNewUnitModal = () => {
+    setUnitServerError(null)
+    setUnitSymbol('')
+    setUnitFormalName('')
+    setUnitUqcCode('NOS')
+    setUnitDecimals('0')
+    setUnitIsCompound(false)
+    setUnitBaseId(units.find((u) => !u.base_unit_id && u.uqc_code !== 'NA')?.id ? String(units.find((u) => !u.base_unit_id && u.uqc_code !== 'NA')!.id) : '')
+    setUnitConversionFactor('12')
+    setUnitModalOpen(true)
+  }
+
+  const onSubmitUnit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setUnitServerError(null)
+    const sym = unitSymbol.trim()
+    const formal = unitFormalName.trim()
+    if (!sym) {
+      setUnitServerError('Unit symbol is required (e.g. Box, Pcs, kg).')
+      return
+    }
+    if (!formal) {
+      setUnitServerError('Formal name is required (e.g. Box of 12 Pieces).')
+      return
+    }
+    if (unitIsCompound) {
+      if (!unitBaseId) {
+        setUnitServerError('Select a base unit for compound conversion.')
+        return
+      }
+      if (!DECIMAL_INPUT_REGEX.test(unitConversionFactor.trim()) || toScaledInt(unitConversionFactor.trim()) <= 0n) {
+        setUnitServerError('Conversion factor must be a positive decimal.')
+        return
+      }
+    }
+    try {
+      const created = await createUnit.mutateAsync({
+        symbol: sym,
+        formal_name: formal,
+        uqc_code: unitUqcCode.trim().toUpperCase(),
+        decimal_places: Number(unitDecimals) || 0,
+        base_unit_id: unitIsCompound && unitBaseId ? Number(unitBaseId) : null,
+        conversion_factor:
+          unitIsCompound && unitBaseId
+            ? fromScaledInt(toScaledInt(unitConversionFactor.trim()), 4)
+            : '1.0000',
+      })
+      onNotify(`Created unit ${created.symbol} (${created.uqc_code})`)
+      if (itemDrawerOpen && (!isServiceOrSacItem || created.uqc_code === 'NA')) {
+        setItemValue('unit_id', String(created.id))
+      }
+      setUnitModalOpen(false)
+    } catch (err) {
+      setUnitServerError(err instanceof Error ? err.message : 'Failed to create unit.')
+    }
+  }
 
   const openNewItemDrawer = () => {
     setEditingItem(null)
@@ -391,13 +498,14 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
       {
         accessorKey: 'reorder_level',
         header: 'Reorder Lvl',
-        meta: { align: 'right', mono: true, width: '112px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, width: '124px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[12.5px] text-muted-text">
             {formatQuantityWithDecimals(
               row.original.reorder_level,
               row.original.unit_decimal_places,
-            )}
+            )}{' '}
+            <span className="text-[11px]">{row.original.unit_symbol}</span>
           </span>
         ),
       },
@@ -472,6 +580,17 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         cell: ({ row }) => (
           <span className="code-mono text-[12.5px] text-primary-text">
             {row.original.hsn_sac_code ?? '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'unit_uqc',
+        header: 'Unit (UQC)',
+        meta: { align: 'left', mono: true, width: '118px' } satisfies LedgerColumnMeta,
+        cell: ({ row }) => (
+          <span className="code-mono text-[12.5px] text-primary-text">
+            {row.original.unit_symbol}{' '}
+            <span className="text-[11px] text-muted-text">({row.original.unit_uqc})</span>
           </span>
         ),
       },
@@ -620,17 +739,20 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
       {
         accessorKey: 'qty_in',
         header: 'Qty In',
-        meta: { align: 'right', mono: true, width: '104px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, width: '124px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[13px] text-muted-text">
-            {formatQuantityWithDecimals(row.original.qty_in, 2)}
+            {formatQuantityWithDecimals(row.original.qty_in, selectedLotUnitDecimals)}
+            {selectedLotUnitSymbol ? (
+              <span className="ml-1 text-[11px]">{selectedLotUnitSymbol}</span>
+            ) : null}
           </span>
         ),
       },
       {
         accessorKey: 'qty_available',
         header: 'Qty Available',
-        meta: { align: 'right', mono: true, width: '124px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, width: '136px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const empty = toScaledInt(row.original.qty_available) === 0n
           return (
@@ -640,7 +762,12 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
                 empty ? 'text-disabled-text' : 'text-primary-text',
               )}
             >
-              {formatQuantityWithDecimals(row.original.qty_available, 2)}
+              {formatQuantityWithDecimals(row.original.qty_available, selectedLotUnitDecimals)}
+              {selectedLotUnitSymbol ? (
+                <span className="ml-1 text-[11px] font-normal text-muted-text">
+                  {selectedLotUnitSymbol}
+                </span>
+              ) : null}
             </span>
           )
         },
@@ -671,7 +798,7 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         ),
       },
     ],
-    [],
+    [selectedLotUnitDecimals, selectedLotUnitSymbol],
   )
 
   const movementColumns = useMemo<DataTableColumnDef<StockMovementDTO>[]>(
@@ -730,10 +857,15 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
       {
         accessorKey: 'quantity',
         header: 'Qty',
-        meta: { align: 'right', mono: true, width: '100px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, width: '120px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[13px] font-medium">
-            {formatQuantityWithDecimals(row.original.quantity, 2)}
+            {formatQuantityWithDecimals(row.original.quantity, selectedLotUnitDecimals)}
+            {selectedLotUnitSymbol ? (
+              <span className="ml-1 text-[11px] font-normal text-muted-text">
+                {selectedLotUnitSymbol}
+              </span>
+            ) : null}
           </span>
         ),
       },
@@ -763,12 +895,17 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         meta: {
           align: 'right',
           mono: true,
-          width: '112px',
+          width: '128px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[13px] font-medium">
-            {formatQuantityWithDecimals(row.original.running_qty, 2)}
+            {formatQuantityWithDecimals(row.original.running_qty, selectedLotUnitDecimals)}
+            {selectedLotUnitSymbol ? (
+              <span className="ml-1 text-[11px] font-normal text-muted-text">
+                {selectedLotUnitSymbol}
+              </span>
+            ) : null}
           </span>
         ),
       },
@@ -783,7 +920,7 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         ),
       },
     ],
-    [],
+    [selectedLotUnitDecimals, selectedLotUnitSymbol],
   )
 
   const summary = summaryQuery.data
@@ -800,6 +937,13 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            leftIcon={<Ruler className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={openNewUnitModal}
+          >
+            New Unit
+          </Button>
           <Button
             variant="secondary"
             leftIcon={<Warehouse className="h-4 w-4" strokeWidth={1.75} />}
@@ -1210,7 +1354,14 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
               <select
                 id="item-type-select"
                 disabled={Boolean(editingItem)}
-                {...registerItem('item_type')}
+                {...registerItem('item_type', {
+                  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+                    if (e.target.value === 'SERVICE') {
+                      const naUnit = units.find((u) => u.uqc_code === 'NA')
+                      if (naUnit) setItemValue('unit_id', String(naUnit.id))
+                    }
+                  },
+                })}
                 className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text disabled:bg-muted"
               >
                 <option value="GOODS">Goods (Tracked Stock)</option>
@@ -1231,20 +1382,40 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="item-unit-select" className="text-[13px] font-medium text-primary-text">
-                Unit of Measure
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="item-unit-select" className="text-[13px] font-medium text-primary-text">
+                  Unit of Measure
+                </label>
+                {!isServiceOrSacItem ? (
+                  <button
+                    type="button"
+                    onClick={openNewUnitModal}
+                    className="text-[11.5px] font-medium text-accent hover:underline cursor-pointer"
+                  >
+                    + New Unit
+                  </button>
+                ) : null}
+              </div>
               <select
                 id="item-unit-select"
+                disabled={isServiceOrSacItem}
                 {...registerItem('unit_id')}
-                className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text"
+                className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text disabled:bg-muted disabled:text-disabled-text"
               >
                 {units.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.symbol} ({u.uqc_code})
+                    {u.base_unit_symbol && u.conversion_factor
+                      ? ` · 1=${u.conversion_factor} ${u.base_unit_symbol}`
+                      : ''}
                   </option>
                 ))}
               </select>
+              {isServiceOrSacItem ? (
+                <p className="text-[11px] text-muted-text">
+                  Services / SAC 99xxxx items are locked to GST UQC &lsquo;NA&rsquo;.
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -1255,7 +1426,15 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
               </label>
               <select
                 id="item-hsn-select"
-                {...registerItem('hsn_sac_id')}
+                {...registerItem('hsn_sac_id', {
+                  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+                    const hsn = hsnCodes.find((x) => String(x.id) === e.target.value)
+                    if (hsn && (hsn.code_type === 'SAC' || hsn.code.startsWith('99'))) {
+                      const naUnit = units.find((u) => u.uqc_code === 'NA')
+                      if (naUnit) setItemValue('unit_id', String(naUnit.id))
+                    }
+                  },
+                })}
                 className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13px] text-primary-text"
               >
                 <option value="">None</option>
@@ -1455,6 +1634,158 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
               </Button>
               <Button type="submit" variant="primary" loading={createGodown.isPending}>
                 Create Godown
+              </Button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* New Unit of Measure (UQC) Modal */}
+      {unitModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-unit-title"
+        >
+          <div
+            className="fixed inset-0 bg-overlay"
+            onClick={() => setUnitModalOpen(false)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={onSubmitUnit}
+            className="relative z-10 w-full max-w-[480px] rounded-lg border border-border-strong bg-raised p-5 text-primary-text shadow-md space-y-4"
+            noValidate
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 id="new-unit-title" className="type-h2">
+                  Create Unit of Measure (GST UQC)
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-text">
+                  Map custom trade units to official GSTN UQC codes and optional compound conversions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnitModalOpen(false)}
+                aria-label="Close modal"
+                className="flex h-8 w-8 items-center justify-center rounded-sm text-muted-text hover:bg-muted cursor-pointer"
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            {unitServerError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-[var(--status-danger-border)] bg-danger-bg px-3 py-2 text-[12.5px] font-medium text-danger"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>{unitServerError}</span>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Input
+                label="Symbol"
+                placeholder="e.g. BOX-12"
+                className="tabular-mono"
+                value={unitSymbol}
+                onChange={(e) => setUnitSymbol(e.target.value)}
+              />
+              <Input
+                wrapperClassName="sm:col-span-2"
+                label="Formal Name"
+                placeholder="e.g. Box of 12 Pieces"
+                value={unitFormalName}
+                onChange={(e) => setUnitFormalName(e.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-start">
+              <div className="sm:col-span-2 flex flex-col gap-1.5">
+                <label className="text-[13px] font-medium text-primary-text">
+                  Official GST UQC
+                </label>
+                <UqcCombobox
+                  catalog={uqcCatalog}
+                  value={unitUqcCode}
+                  onChange={(code, entry) => {
+                    setUnitUqcCode(code)
+                    setUnitDecimals(String(entry.defaultDecimals))
+                  }}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="unit-decimals-select" className="text-[13px] font-medium text-primary-text">
+                  Decimals
+                </label>
+                <select
+                  id="unit-decimals-select"
+                  value={unitDecimals}
+                  onChange={(e) => setUnitDecimals(e.target.value)}
+                  className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-2.5 code-mono text-[13px] text-primary-text"
+                >
+                  <option value="0">0</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-border-subtle bg-muted p-3 space-y-3">
+              <label className="inline-flex items-center gap-2 text-[13px] font-medium text-primary-text cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={unitIsCompound}
+                  onChange={(e) => setUnitIsCompound(e.target.checked)}
+                  className="h-4 w-4 rounded-sm border border-border-input accent-[var(--accent-primary)]"
+                />
+                <span>Compound Packaging Unit (e.g. 1 Box = 12 Pcs)</span>
+              </label>
+
+              {unitIsCompound ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="unit-base-select" className="text-[12.5px] font-medium text-primary-text">
+                      Base Unit
+                    </label>
+                    <select
+                      id="unit-base-select"
+                      value={unitBaseId}
+                      onChange={(e) => setUnitBaseId(e.target.value)}
+                      className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-2.5 text-[13px] text-primary-text"
+                    >
+                      <option value="">Select base unit...</option>
+                      {units
+                        .filter((u) => !u.base_unit_id && u.uqc_code !== 'NA')
+                        .map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.symbol} ({u.uqc_code})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <Input
+                    label={`Qty of ${units.find((u) => String(u.id) === unitBaseId)?.symbol ?? 'Base'} per 1 ${unitSymbol.trim() || 'Unit'}`}
+                    className="tabular-mono"
+                    value={unitConversionFactor}
+                    onChange={(e) => setUnitConversionFactor(e.target.value)}
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setUnitModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={createUnit.isPending}>
+                Create Unit
               </Button>
             </div>
           </form>
