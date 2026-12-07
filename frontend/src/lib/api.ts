@@ -1,3 +1,5 @@
+import { apiUrl, emitUnauthorized, getAuthToken } from './auth'
+
 export type AccountNature = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE'
 export type DrCr = 'DR' | 'CR'
 export type ApiVoucherType =
@@ -466,7 +468,33 @@ export function withTenantHeaders(headers?: HeadersInit): Headers {
   if (cid !== null && !merged.has('X-Company-Id')) {
     merged.set('X-Company-Id', String(cid))
   }
+  const token = getAuthToken()
+  if (token && !merged.has('Authorization')) {
+    merged.set('Authorization', `Bearer ${token}`)
+  }
   return merged
+}
+
+export async function authorizedFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const headers = withTenantHeaders(init?.headers)
+  if (!headers.has('Content-Type') && init?.body && !(init.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const normalized =
+    path.startsWith('http://') || path.startsWith('https://')
+      ? path
+      : apiUrl(path.startsWith(API_BASE) ? path : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`)
+  const res = await fetch(normalized, {
+    ...init,
+    headers,
+  })
+  if (res.status === 401) {
+    emitUnauthorized()
+  }
+  return res
 }
 
 export function buildQuery(
@@ -483,14 +511,7 @@ export function buildQuery(
 }
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = withTenantHeaders(init?.headers)
-  if (!headers.has('Content-Type') && !(init?.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json')
-  }
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  })
+  const res = await authorizedFetch(path, init)
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`
@@ -501,12 +522,18 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
         message?: string
         error_code?: string
         details?: Record<string, unknown>
-        detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>
+        detail?:
+          | string
+          | { message?: string; error_code?: string }
+          | Array<{ msg?: string; loc?: Array<string | number> }>
       }
       if (payload.message) {
         message = payload.message
         errorCode = payload.error_code
         details = payload.details
+      } else if (typeof payload.detail === 'object' && payload.detail !== null && !Array.isArray(payload.detail)) {
+        message = payload.detail.message ?? message
+        errorCode = payload.detail.error_code
       } else if (typeof payload.detail === 'string') {
         message = payload.detail
       } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
@@ -620,9 +647,8 @@ export const auditApi = {
     to_date?: string
     search?: string
   }) => {
-    const res = await fetch(
-      `${API_BASE}/audit-logs/export-csv${buildQuery(params ?? {})}`,
-      { headers: withTenantHeaders() },
+    const res = await authorizedFetch(
+      `/audit-logs/export-csv${buildQuery(params ?? {})}`,
     )
     if (!res.ok) {
       throw new ApiError(`Export failed (${res.status})`, res.status)

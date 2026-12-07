@@ -224,6 +224,45 @@ def _is_fy_locked_for_date(fy: FiscalYear, on_date: date) -> bool:
     return False
 
 
+def _assert_same_company(
+    entity: Any, company_id: int, entity_label: str
+) -> None:
+    if entity is None:
+        return
+    if int(getattr(entity, "company_id", -1)) != int(company_id):
+        raise AccountingError(
+            f"Cross-tenant {entity_label} reference is forbidden.",
+            status_code=403,
+            error_code="CROSS_TENANT_REFERENCE",
+        )
+
+
+async def _resolve_group_by_id_checked(
+    db: AsyncSession, company_id: int, raw_group_id: str
+) -> AccountGroup | None:
+    try:
+        gid = int(raw_group_id)
+    except ValueError:
+        return None
+    grp = await db.get(AccountGroup, gid)
+    if grp is not None:
+        _assert_same_company(grp, company_id, "account group")
+    return grp
+
+
+async def _resolve_ledger_by_id_checked(
+    db: AsyncSession, company_id: int, raw_ledger_id: str
+) -> Ledger | None:
+    try:
+        lid = int(raw_ledger_id)
+    except ValueError:
+        return None
+    ldg = await db.get(Ledger, lid)
+    if ldg is not None:
+        _assert_same_company(ldg, company_id, "ledger")
+    return ldg
+
+
 async def _evaluate_import_plan(
     db: AsyncSession,
     company_id: int,
@@ -290,6 +329,7 @@ async def _evaluate_import_plan(
 
             name = _get_cell(raw_row, effective_map, "name")
             group_name_raw = _get_cell(raw_row, effective_map, "group_name")
+            group_id_raw = _get_cell(raw_row, effective_map, "group_id")
             code_raw = _get_cell(raw_row, effective_map, "code").upper()
             op_raw = _get_cell(raw_row, effective_map, "opening_balance")
             dr_cr_raw = _get_cell(raw_row, effective_map, "opening_dr_cr").upper()
@@ -319,15 +359,27 @@ async def _evaluate_import_plan(
                     )
                 seen_names.add(low_name)
 
-            grp = groups_by_key.get(group_name_raw.lower()) if group_name_raw else None
-            if grp is None:
-                errors.append(
-                    CellValidationIssue(
-                        row_number=row_num,
-                        field="group_name",
-                        message=f"Unknown Account Group '{group_name_raw}'.",
+            grp = None
+            if group_id_raw:
+                grp = await _resolve_group_by_id_checked(db, company.id, group_id_raw)
+                if grp is None:
+                    errors.append(
+                        CellValidationIssue(
+                            row_number=row_num,
+                            field="group_id",
+                            message=f"Unknown Account Group id '{group_id_raw}'.",
+                        )
                     )
-                )
+            else:
+                grp = groups_by_key.get(group_name_raw.lower()) if group_name_raw else None
+                if grp is None:
+                    errors.append(
+                        CellValidationIssue(
+                            row_number=row_num,
+                            field="group_name",
+                            message=f"Unknown Account Group '{group_name_raw}'.",
+                        )
+                    )
 
             if not code_raw:
                 while str(next_num) in used_ledger_codes or str(next_num) in seen_codes:
@@ -678,7 +730,14 @@ async def _evaluate_import_plan(
             .all()
         )
         is_simple = any(
-            k in effective_map for k in ("debit_ledger", "credit_ledger", "amount")
+            k in effective_map
+            for k in (
+                "debit_ledger",
+                "credit_ledger",
+                "debit_ledger_id",
+                "credit_ledger_id",
+                "amount",
+            )
         ) and "voucher_group" not in effective_map
 
         row_contexts: list[dict[str, Any]] = []
@@ -736,15 +795,45 @@ async def _evaluate_import_plan(
             if is_simple:
                 dr_name = _get_cell(raw_row, effective_map, "debit_ledger")
                 cr_name = _get_cell(raw_row, effective_map, "credit_ledger")
+                dr_id_raw = _get_cell(raw_row, effective_map, "debit_ledger_id")
+                cr_id_raw = _get_cell(raw_row, effective_map, "credit_ledger_id")
                 amt_raw = _get_cell(raw_row, effective_map, "amount")
                 amt = _parse_decimal_cell(amt_raw)
-                if not dr_name:
+
+                if dr_id_raw:
+                    dr_obj = await _resolve_ledger_by_id_checked(db, company.id, dr_id_raw)
+                    if dr_obj is not None:
+                        dr_name = dr_obj.name
+                        ledgers_by_name[dr_obj.name.strip().lower()] = dr_obj
+                    else:
+                        errors.append(
+                            CellValidationIssue(
+                                row_number=row_num,
+                                field="debit_ledger_id",
+                                message=f"Unknown debit_ledger_id '{dr_id_raw}'.",
+                            )
+                        )
+                elif not dr_name:
                     errors.append(
                         CellValidationIssue(
                             row_number=row_num, field="debit_ledger", message="debit_ledger is required."
                         )
                     )
-                if not cr_name:
+
+                if cr_id_raw:
+                    cr_obj = await _resolve_ledger_by_id_checked(db, company.id, cr_id_raw)
+                    if cr_obj is not None:
+                        cr_name = cr_obj.name
+                        ledgers_by_name[cr_obj.name.strip().lower()] = cr_obj
+                    else:
+                        errors.append(
+                            CellValidationIssue(
+                                row_number=row_num,
+                                field="credit_ledger_id",
+                                message=f"Unknown credit_ledger_id '{cr_id_raw}'.",
+                            )
+                        )
+                elif not cr_name:
                     errors.append(
                         CellValidationIssue(
                             row_number=row_num, field="credit_ledger", message="credit_ledger is required."
@@ -758,10 +847,12 @@ async def _evaluate_import_plan(
                     )
                     amt = ZERO
 
-                for fld, lname, side in (
-                    ("debit_ledger", dr_name, "DR"),
-                    ("credit_ledger", cr_name, "CR"),
+                for fld, lname, side, explicit_id in (
+                    ("debit_ledger", dr_name, "DR", dr_id_raw),
+                    ("credit_ledger", cr_name, "CR", cr_id_raw),
                 ):
+                    if explicit_id:
+                        continue
                     if lname and lname.lower() not in ledgers_by_name and lname.lower() not in ledgers_by_code:
                         sugg = _infer_default_group_name(v_type.value, side)
                         missing_ledgers_map.setdefault(
@@ -813,6 +904,7 @@ async def _evaluate_import_plan(
             else:
                 grp_key = _get_cell(raw_row, effective_map, "voucher_group") or f"ROW-{row_num}"
                 lname = _get_cell(raw_row, effective_map, "ledger_name")
+                lid_raw = _get_cell(raw_row, effective_map, "ledger_id")
                 dr_raw = _get_cell(raw_row, effective_map, "debit_amount")
                 cr_raw = _get_cell(raw_row, effective_map, "credit_amount")
                 dr_amt = _parse_decimal_cell(dr_raw) if dr_raw else ZERO
@@ -837,7 +929,20 @@ async def _evaluate_import_plan(
                         )
                     )
 
-                if not lname:
+                if lid_raw:
+                    l_obj = await _resolve_ledger_by_id_checked(db, company.id, lid_raw)
+                    if l_obj is not None:
+                        lname = l_obj.name
+                        ledgers_by_name[l_obj.name.strip().lower()] = l_obj
+                    else:
+                        errors.append(
+                            CellValidationIssue(
+                                row_number=row_num,
+                                field="ledger_id",
+                                message=f"Unknown ledger_id '{lid_raw}'.",
+                            )
+                        )
+                elif not lname:
                     errors.append(
                         CellValidationIssue(
                             row_number=row_num, field="ledger_name", message="ledger_name is required."
@@ -1108,6 +1213,8 @@ async def commit_import(
 
         if import_target == ImportTarget.LEDGERS:
             for l_payload in plan["parsed_ledgers_payloads"]:
+                grp_obj = await db.get(AccountGroup, l_payload.group_id)
+                _assert_same_company(grp_obj, company.id, "account group")
                 created_ldg = await ledger_service.create_ledger(
                     db, l_payload, company_id=company.id, commit=False
                 )
@@ -1181,8 +1288,10 @@ async def commit_import(
             for item_in in plan["parsed_items_payloads"]:
                 u_obj = units_by_uqc.get(item_in["uqc_code"])
                 assert u_obj is not None
+                _assert_same_company(u_obj, company.id, "unit of measure")
                 rate_q = quantize_money(item_in["gst_rate"])
                 slab = slab_by_rate.get(rate_q)
+                _assert_same_company(slab, company.id, "tax slab")
                 hsn_id: int | None = None
                 if item_in["hsn_sac_code"]:
                     h_code = item_in["hsn_sac_code"]
@@ -1237,6 +1346,7 @@ async def commit_import(
                     key = ln["ledger_name"].strip().lower()
                     ldg = ledgers_by_name.get(key) or ledgers_by_code.get(key)
                     assert ldg is not None
+                    _assert_same_company(ldg, company.id, "ledger")
                     v_lines.append(
                         VoucherLineCreate(
                             ledger_id=ldg.id,

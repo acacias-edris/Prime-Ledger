@@ -9,8 +9,11 @@ from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFi
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.security import enforce_demo_upload_limit, max_upload_bytes_for_user
 from app.core.tenancy import get_active_company_id
+from app.models.auth import User
 from app.models.gst import HsnSacType
 from app.models.gst_recon import GstFilingStatus, GstPortalSnapshotType
 from app.modules.ledger.exceptions import AccountingError
@@ -200,9 +203,18 @@ async def import_gstr2b_json_endpoint(
     file: Annotated[UploadFile, File()],
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
     tolerance: Annotated[Decimal, Query(ge=0)] = Decimal("1.0000"),
 ) -> Gstr2bImportResponse:
-    raw_bytes = await file.read()
+    limit = max_upload_bytes_for_user(current_user, ytd_recon_service.MAX_GST_JSON_BYTES)
+    raw_bytes = await file.read(limit + 1)
+    enforce_demo_upload_limit(current_user, len(raw_bytes))
+    if len(raw_bytes) > ytd_recon_service.MAX_GST_JSON_BYTES:
+        raise AccountingError(
+            "GSTR-2B JSON exceeds maximum 5 MB file size limit.",
+            status_code=413,
+            error_code="PAYLOAD_TOO_LARGE",
+        )
     return await gstr2b_service.import_gstr2b_json(
         db, company_id, period, raw_bytes, tolerance=tolerance
     )
@@ -415,9 +427,10 @@ async def upsert_portal_snapshot_endpoint(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> GstPortalSnapshotRead:
     content_type = (request.headers.get("content-type") or "").lower()
-    max_bytes = ytd_recon_service.MAX_GST_JSON_BYTES
+    max_bytes = max_upload_bytes_for_user(current_user, ytd_recon_service.MAX_GST_JSON_BYTES)
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -445,7 +458,8 @@ async def upsert_portal_snapshot_endpoint(
                 error_code="MISSING_UPLOAD_FILE",
             )
         raw_bytes = await uploaded.read(max_bytes + 1)
-        if len(raw_bytes) > max_bytes:
+        enforce_demo_upload_limit(current_user, len(raw_bytes))
+        if len(raw_bytes) > ytd_recon_service.MAX_GST_JSON_BYTES:
             raise AccountingError(
                 "Portal snapshot JSON exceeds maximum 5 MB limit.",
                 status_code=413,
@@ -474,7 +488,8 @@ async def upsert_portal_snapshot_endpoint(
         )
     else:
         raw_body = await request.body()
-        if len(raw_body) > max_bytes:
+        enforce_demo_upload_limit(current_user, len(raw_body))
+        if len(raw_body) > ytd_recon_service.MAX_GST_JSON_BYTES:
             raise AccountingError(
                 "Portal snapshot payload exceeds maximum 5 MB limit.",
                 status_code=413,
@@ -498,9 +513,10 @@ async def import_gstr2a_json_endpoint(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> Gstr2aImportResponse:
     content_type = (request.headers.get("content-type") or "").lower()
-    max_bytes = ytd_recon_service.MAX_GST_JSON_BYTES
+    max_bytes = max_upload_bytes_for_user(current_user, ytd_recon_service.MAX_GST_JSON_BYTES)
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -515,7 +531,8 @@ async def import_gstr2a_json_endpoint(
     else:
         raw_bytes = await request.body()
 
-    if len(raw_bytes) > max_bytes:
+    enforce_demo_upload_limit(current_user, len(raw_bytes))
+    if len(raw_bytes) > ytd_recon_service.MAX_GST_JSON_BYTES:
         raise AccountingError(
             "GSTR-2A JSON exceeds maximum 5 MB file size limit.",
             status_code=413,
@@ -568,10 +585,11 @@ async def export_gstr9_xlsx_endpoint(
 @router.get("/ca-compliance-board", response_model=CaComplianceBoardResponse)
 async def get_ca_compliance_board_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     period_mmyyyy: Annotated[str | None, Query(max_length=6)] = None,
 ) -> CaComplianceBoardResponse:
     return await ytd_recon_service.get_ca_compliance_board(
-        db, period_mmyyyy=period_mmyyyy
+        db, user_id=current_user.id, period_mmyyyy=period_mmyyyy
     )
 
 

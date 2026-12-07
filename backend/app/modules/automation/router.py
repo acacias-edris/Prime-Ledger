@@ -6,8 +6,13 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_current_user
+from app.core.config import get_settings
+from app.core.crypto import decrypt_secret, encrypt_secret, mask_secret_hint
 from app.core.database import get_db
+from app.core.security import max_upload_bytes_for_user
 from app.core.tenancy import get_active_company_id
+from app.models.auth import User
 from app.models.automation import OcrDocumentStatus
 from app.modules.automation import ocr_service, recurring_service, rules_service
 from app.modules.automation.adapters import (
@@ -178,8 +183,16 @@ async def upload_ocr_document_endpoint(
     file: Annotated[UploadFile, File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> OcrDocumentRead:
-    return await ocr_service.upload_and_extract_document(db, company_id, file)
+    max_bytes = max_upload_bytes_for_user(current_user, ocr_service.MAX_OCR_BYTES)
+    return await ocr_service.upload_and_extract_document(
+        db,
+        company_id,
+        file,
+        max_bytes=max_bytes,
+        is_demo_user=bool(current_user.is_demo_user),
+    )
 
 
 @router.get("/ocr/documents", response_model=list[OcrDocumentRead])
@@ -240,32 +253,46 @@ async def create_draft_from_ocr_endpoint(
 async def get_integrations_status_endpoint(
     _company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> IntegrationsStatusResponse:
+    settings = get_settings()
     ocr_adapter = get_active_ocr_adapter()
     setu_adapter = SetuAccountAggregatorAdapter()
     gsp_adapter = IndiaGspFilingAdapter()
+
+    def _safe_masked_hint(raw_secret: str | None) -> str | None:
+        if not raw_secret or not raw_secret.strip():
+            return None
+        # Round-trip through Fernet encryption/decryption so credential handling stays masked
+        sealed = encrypt_secret(raw_secret.strip())
+        return mask_secret_hint(decrypt_secret(sealed))
+
+    ocr_configured = ocr_adapter.provider_name == "EXTERNAL_VISION"
+    setu_configured = setu_adapter.mode() == "LIVE_CONFIGURED"
+    gsp_configured = gsp_adapter.mode() == "LIVE_CONFIGURED"
+
     return IntegrationsStatusResponse(
         integrations=[
             IntegrationStatusItem(
                 key="ocr",
                 label="OCR GST Bill Extraction",
-                mode="LIVE_CONFIGURED"
-                if ocr_adapter.provider_name == "EXTERNAL_VISION"
-                else "SANDBOX",
-                configured=ocr_adapter.provider_name == "EXTERNAL_VISION",
+                mode="LIVE_CONFIGURED" if ocr_configured else "SANDBOX",
+                configured=ocr_configured,
+                key_hint=_safe_masked_hint(settings.ocr_api_key) if ocr_configured else None,
                 description="Extracts Indian GST supplier, GSTIN, HSN, and CGST/SGST/IGST lines into reviewable DRAFT vouchers.",
             ),
             IntegrationStatusItem(
                 key="setu_aa",
                 label="Setu RBI Account Aggregator",
                 mode=setu_adapter.mode(),
-                configured=setu_adapter.mode() == "LIVE_CONFIGURED",
+                configured=setu_configured,
+                key_hint=_safe_masked_hint(settings.setu_client_secret) if setu_configured else None,
                 description="Fetches RBI AA v2 bank FI statement lines directly into Banking Reconciliation.",
             ),
             IntegrationStatusItem(
                 key="india_gsp",
                 label="India GSP GSTN Gateway",
                 mode=gsp_adapter.mode(),
-                configured=gsp_adapter.mode() == "LIVE_CONFIGURED",
+                configured=gsp_configured,
+                key_hint=_safe_masked_hint(settings.gsp_api_key) if gsp_configured else None,
                 description="Mod-36 GSTIN verification and sandbox GSTR-1/2B portal exchange.",
             ),
         ]

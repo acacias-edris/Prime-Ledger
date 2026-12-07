@@ -216,7 +216,12 @@ def _serialize_ocr_doc(doc: OcrDocument) -> OcrDocumentRead:
 
 
 async def upload_and_extract_document(
-    db: AsyncSession, company_id: int, file: UploadFile
+    db: AsyncSession,
+    company_id: int,
+    file: UploadFile,
+    *,
+    max_bytes: int = MAX_OCR_BYTES,
+    is_demo_user: bool = False,
 ) -> OcrDocumentRead:
     raw_mime = (file.content_type or "").split(";")[0].strip().lower()
     if raw_mime not in ALLOWED_MIME_TYPES:
@@ -233,11 +238,15 @@ async def upload_and_extract_document(
         if not chunk:
             break
         total_size += len(chunk)
-        if total_size > MAX_OCR_BYTES:
+        if total_size > max_bytes:
             raise AccountingError(
-                "Uploaded bill exceeds the 10 MB maximum file size.",
+                "Demo sandbox uploads are capped at 2 MB."
+                if is_demo_user
+                else "Uploaded bill exceeds the 10 MB maximum file size.",
                 status_code=413,
-                error_code="PAYLOAD_TOO_LARGE",
+                error_code="DEMO_UPLOAD_LIMIT_EXCEEDED"
+                if is_demo_user
+                else "PAYLOAD_TOO_LARGE",
             )
         chunks.append(chunk)
 

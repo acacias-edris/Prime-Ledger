@@ -27,6 +27,7 @@ from app.models.tax_compliance import (
     ImsAction,
 )
 from app.modules.tax_india.validators import compute_gstin_check_char
+from tests.conftest import build_test_auth_headers
 from app.seed.dummy_company import (
     SECOND_COMPANY_NAME,
     SEED_COMPANY_NAME,
@@ -85,12 +86,16 @@ async def m7b_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def m7b_client(m7b_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    headers = await build_test_auth_headers(m7b_session)
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield m7b_session
 
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as ac:
         yield ac
     app.dependency_overrides.clear()
 

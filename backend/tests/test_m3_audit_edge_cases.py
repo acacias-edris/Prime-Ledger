@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.database import Base, build_async_engine, get_db
 from app.core.money import ZERO, quantize_money
 from app.main import app
+from tests.conftest import build_test_auth_headers
 from app.models.inventory import (
     InventoryItem,
     InventoryLot,
@@ -70,12 +71,16 @@ async def audit_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def audit_client(audit_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    headers = await build_test_auth_headers(audit_session)
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield audit_session
 
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as ac:
         yield ac
     app.dependency_overrides.clear()
 

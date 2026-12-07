@@ -14,11 +14,13 @@ from app.models.imports import ImportTarget
 from app.modules.ledger.exceptions import AccountingError
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024  # 5 MB strict streaming limit
+MAX_IMPORT_ROWS = 2500  # Strict row cap preventing XML zip-bomb / memory exhaustion
 _HEADER_NORM_RE = re.compile(r"[^a-z0-9]+")
 
 _LEDGER_ALIASES: dict[str, tuple[str, ...]] = {
     "name": ("name", "ledger_name", "ledger", "account_name", "party_name", "particulars"),
     "group_name": ("group_name", "group", "account_group", "parent_group", "under", "under_group"),
+    "group_id": ("group_id", "account_group_id"),
     "code": ("code", "ledger_code", "account_code"),
     "opening_balance": ("opening_balance", "opening", "open_bal", "op_balance"),
     "opening_dr_cr": ("opening_dr_cr", "dr_cr", "opening_side", "side"),
@@ -49,6 +51,7 @@ _VOUCHER_GROUPED_ALIASES: dict[str, tuple[str, ...]] = {
     "voucher_date": ("voucher_date", "date", "vch_date", "txn_date"),
     "voucher_type": ("voucher_type", "type", "vch_type"),
     "ledger_name": ("ledger_name", "ledger", "account", "account_name", "particulars"),
+    "ledger_id": ("ledger_id", "account_id"),
     "debit_amount": ("debit_amount", "debit", "dr", "dr_amount"),
     "credit_amount": ("credit_amount", "credit", "cr", "cr_amount"),
     "reference_no": ("reference_no", "ref_no", "ref", "invoice_no", "bill_no"),
@@ -59,7 +62,9 @@ _VOUCHER_SIMPLE_ALIASES: dict[str, tuple[str, ...]] = {
     "voucher_date": ("voucher_date", "date", "vch_date", "txn_date"),
     "voucher_type": ("voucher_type", "type", "vch_type"),
     "debit_ledger": ("debit_ledger", "dr_ledger", "from_debit", "debit_account"),
+    "debit_ledger_id": ("debit_ledger_id", "dr_ledger_id"),
     "credit_ledger": ("credit_ledger", "cr_ledger", "to_credit", "credit_account"),
+    "credit_ledger_id": ("credit_ledger_id", "cr_ledger_id"),
     "amount": ("amount", "value", "txn_amount"),
     "reference_no": ("reference_no", "ref_no", "ref", "invoice_no", "bill_no"),
     "narration": ("narration", "memo", "remarks", "description"),
@@ -150,6 +155,12 @@ def parse_tabular_import_bytes(
                 cleaned_row = [_cell_to_clean_str(c) for c in row]
                 if any(c != "" for c in cleaned_row):
                     raw_rows.append(cleaned_row)
+                    if len(raw_rows) > MAX_IMPORT_ROWS + 1:
+                        raise AccountingError(
+                            f"Import file exceeds the maximum {MAX_IMPORT_ROWS} row limit.",
+                            status_code=422,
+                            error_code="IMPORT_ROW_LIMIT_EXCEEDED",
+                        )
         finally:
             wb.close()
     elif fname.endswith(".csv"):
@@ -172,6 +183,12 @@ def parse_tabular_import_bytes(
             cleaned_row = [c.strip() for c in row]
             if any(c != "" for c in cleaned_row):
                 raw_rows.append(cleaned_row)
+                if len(raw_rows) > MAX_IMPORT_ROWS + 1:
+                    raise AccountingError(
+                        f"Import file exceeds the maximum {MAX_IMPORT_ROWS} row limit.",
+                        status_code=422,
+                        error_code="IMPORT_ROW_LIMIT_EXCEEDED",
+                    )
     else:
         raise AccountingError(
             "Unsupported file extension. Upload a .csv or .xlsx file.",

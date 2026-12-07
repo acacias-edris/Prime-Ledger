@@ -21,6 +21,7 @@ from app.models.ledger import AccountGroup, Ledger
 from app.models.tax_compliance import Gstr2bRecord, TdsDeduction, TdsSection
 from app.modules.tax_india.gstr3b_service import TaxHeads, solve_itc_setoff
 from app.seed.dummy_company import seed_dummy_company
+from tests.conftest import build_test_auth_headers
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "synthetic_gstr2b.json"
 
@@ -64,12 +65,16 @@ async def m5_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def m5_client(m5_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    headers = await build_test_auth_headers(m5_session)
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield m5_session
 
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as ac:
         yield ac
     app.dependency_overrides.clear()
 

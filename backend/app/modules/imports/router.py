@@ -6,8 +6,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.security import enforce_demo_upload_limit, max_upload_bytes_for_user
 from app.core.tenancy import get_active_company_id
+from app.models.auth import User
 from app.models.imports import ImportTarget
 from app.modules.imports import parser, service
 from app.modules.imports.schemas import (
@@ -76,12 +79,15 @@ async def delete_import_preset_endpoint(
 async def dry_run_bulk_import_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
     file: Annotated[UploadFile, File()],
     import_target: Annotated[ImportTarget, Form()],
     column_map_json: Annotated[str, Form()] = "{}",
     auto_create_masters: Annotated[bool, Form()] = False,
 ) -> BulkImportDryRunResponse:
-    raw = await parser.read_upload_bounded(file)
+    limit = max_upload_bytes_for_user(current_user, parser.MAX_IMPORT_BYTES)
+    raw = await parser.read_upload_bounded(file, max_bytes=limit)
+    enforce_demo_upload_limit(current_user, len(raw))
     col_map = _parse_column_map(column_map_json)
     return await service.dry_run_import(
         db,
@@ -98,12 +104,15 @@ async def dry_run_bulk_import_endpoint(
 async def commit_bulk_import_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
     file: Annotated[UploadFile, File()],
     import_target: Annotated[ImportTarget, Form()],
     column_map_json: Annotated[str, Form()] = "{}",
     auto_create_masters: Annotated[bool, Form()] = False,
 ) -> BulkImportCommitResponse:
-    raw = await parser.read_upload_bounded(file)
+    limit = max_upload_bytes_for_user(current_user, parser.MAX_IMPORT_BYTES)
+    raw = await parser.read_upload_bounded(file, max_bytes=limit)
+    enforce_demo_upload_limit(current_user, len(raw))
     col_map = _parse_column_map(column_map_json)
     return await service.commit_import(
         db,

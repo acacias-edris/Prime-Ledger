@@ -13,7 +13,9 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import ZERO, quantize_money
+from app.core.tenancy import bind_postgres_rls_company
 from app.models.audit import AuditActionType, AuditEntityType
+from app.models.auth import CompanyMembership
 from app.models.company import Company, FiscalYear
 from app.models.gst_recon import (
     GstFilingStatus,
@@ -1052,10 +1054,9 @@ def _next_month_ym(period_mmyyyy: str) -> tuple[int, int]:
 async def get_ca_compliance_board(
     db: AsyncSession,
     *,
+    user_id: int,
     period_mmyyyy: str | None = None,
 ) -> CaComplianceBoardResponse:
-    # TODO(M8-F11): Scope CA Compliance Board companies by current_user memberships
-    # once authentication and company_memberships RBAC land in Milestone 8.
     today = date.today()
     eff_period = (period_mmyyyy or _default_prev_month_mmyyyy(today)).strip()
     period_start, period_end = parse_return_period(eff_period)
@@ -1071,7 +1072,16 @@ async def get_ca_compliance_board(
         (
             await db.execute(
                 select(Company)
-                .where(Company.is_active.is_(True), Company.country_code == "IN")
+                .join(
+                    CompanyMembership,
+                    CompanyMembership.company_id == Company.id,
+                )
+                .where(
+                    Company.is_active.is_(True),
+                    Company.country_code == "IN",
+                    CompanyMembership.user_id == user_id,
+                    CompanyMembership.is_active.is_(True),
+                )
                 .order_by(Company.name.asc())
             )
         )
@@ -1091,104 +1101,104 @@ async def get_ca_compliance_board(
             companies=[],
         )
 
-    cids = [c.id for c in companies]
-
-    # Batched loads across active Indian companies
-    all_snaps = list(
-        (
-            await db.execute(
-                select(GstPortalSnapshot).where(
-                    GstPortalSnapshot.company_id.in_(cids),
-                    GstPortalSnapshot.snapshot_type.in_(
-                        [
-                            GstPortalSnapshotType.GSTR1_FILED.value,
-                            GstPortalSnapshotType.GSTR3B_FILED.value,
-                        ]
-                    ),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    snap_map: dict[tuple[int, str, str], GstPortalSnapshot] = {
-        (s.company_id, s.period_mmyyyy, s.snapshot_type): s for s in all_snaps
-    }
-
-    all_2b = list(
-        (
-            await db.execute(
-                select(Gstr2bRecord).where(
-                    Gstr2bRecord.company_id.in_(cids),
-                    Gstr2bRecord.return_period == eff_period,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    snap_map: dict[tuple[int, str, str], GstPortalSnapshot] = {}
     recs_2b_by_cid: dict[int, list[Gstr2bRecord]] = defaultdict(list)
-    for r2b in all_2b:
-        recs_2b_by_cid[r2b.company_id].append(r2b)
-
-    all_tds = list(
-        (
-            await db.execute(
-                select(TdsDeduction).where(
-                    TdsDeduction.company_id.in_(cids),
-                    TdsDeduction.is_cancelled.is_(False),
-                    TdsDeduction.deduction_date >= period_start,
-                    TdsDeduction.deduction_date <= period_end,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
     tds_by_cid: dict[int, list[TdsDeduction]] = defaultdict(list)
-    for td in all_tds:
-        tds_by_cid[td.company_id].append(td)
-
-    all_setoffs = list(
-        (
-            await db.execute(
-                select(Voucher).where(
-                    Voucher.company_id.in_(cids),
-                    Voucher.voucher_type == VoucherType.TAX_SETOFF.value,
-                    Voucher.reference_no == f"GSTR3B-{eff_period}",
-                    Voucher.status == VoucherStatus.POSTED.value,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    setoff_cids = {v.company_id for v in all_setoffs}
-
-    # Load posted invoices across all active Indian companies to detect active periods & 3-yr bars
-    all_posted_invs = (
-        await db.execute(
-            select(
-                Invoice.company_id,
-                Invoice.invoice_date,
-                Invoice.invoice_type,
-            ).where(
-                Invoice.company_id.in_(cids),
-                Invoice.status == InvoiceStatus.POSTED.value,
-            )
-        )
-    ).all()
+    setoff_cids: set[int] = set()
     inv_periods_by_cid: dict[int, set[str]] = defaultdict(set)
     outward_period_cids: set[int] = set()
-    for inv_cid, inv_dt, inv_type in all_posted_invs:
-        p_str = f"{inv_dt.month:02d}{inv_dt.year}"
-        inv_periods_by_cid[int(inv_cid)].add(p_str)
-        if p_str == eff_period and inv_type in (
-            InvoiceType.SALES.value,
-            InvoiceType.CREDIT_NOTE.value,
-            InvoiceType.DEBIT_NOTE.value,
-        ):
-            outward_period_cids.add(int(inv_cid))
+
+    # Query per authorized company after binding PostgreSQL RLS context
+    for comp in companies:
+        await bind_postgres_rls_company(db, comp.id)
+
+        comp_snaps = list(
+            (
+                await db.execute(
+                    select(GstPortalSnapshot).where(
+                        GstPortalSnapshot.company_id == comp.id,
+                        GstPortalSnapshot.snapshot_type.in_(
+                            [
+                                GstPortalSnapshotType.GSTR1_FILED.value,
+                                GstPortalSnapshotType.GSTR3B_FILED.value,
+                            ]
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for s in comp_snaps:
+            snap_map[(s.company_id, s.period_mmyyyy, s.snapshot_type)] = s
+
+        comp_2b = list(
+            (
+                await db.execute(
+                    select(Gstr2bRecord).where(
+                        Gstr2bRecord.company_id == comp.id,
+                        Gstr2bRecord.return_period == eff_period,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        recs_2b_by_cid[comp.id].extend(comp_2b)
+
+        comp_tds = list(
+            (
+                await db.execute(
+                    select(TdsDeduction).where(
+                        TdsDeduction.company_id == comp.id,
+                        TdsDeduction.is_cancelled.is_(False),
+                        TdsDeduction.deduction_date >= period_start,
+                        TdsDeduction.deduction_date <= period_end,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        tds_by_cid[comp.id].extend(comp_tds)
+
+        comp_setoffs = list(
+            (
+                await db.execute(
+                    select(Voucher.company_id).where(
+                        Voucher.company_id == comp.id,
+                        Voucher.voucher_type == VoucherType.TAX_SETOFF.value,
+                        Voucher.reference_no == f"GSTR3B-{eff_period}",
+                        Voucher.status == VoucherStatus.POSTED.value,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        setoff_cids.update(int(cid) for cid in comp_setoffs)
+
+        comp_invs = (
+            await db.execute(
+                select(
+                    Invoice.company_id,
+                    Invoice.invoice_date,
+                    Invoice.invoice_type,
+                ).where(
+                    Invoice.company_id == comp.id,
+                    Invoice.status == InvoiceStatus.POSTED.value,
+                )
+            )
+        ).all()
+        for inv_cid, inv_dt, inv_type in comp_invs:
+            p_str = f"{inv_dt.month:02d}{inv_dt.year}"
+            inv_periods_by_cid[int(inv_cid)].add(p_str)
+            if p_str == eff_period and inv_type in (
+                InvoiceType.SALES.value,
+                InvoiceType.CREDIT_NOTE.value,
+                InvoiceType.DEBIT_NOTE.value,
+            ):
+                outward_period_cids.add(int(inv_cid))
 
     rows_out: list[CaCompanyComplianceRow] = []
     fully_filed_cnt = 0

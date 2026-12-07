@@ -28,22 +28,38 @@ _SQLITE_BEGIN_MODES = frozenset({"DEFERRED", "IMMEDIATE", "EXCLUSIVE"})
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
 
+def normalize_database_url(url: str) -> str:
+    """
+    Normalizes PostgreSQL connection URLs (including Neon pooled/direct strings
+    and Render ``postgres://`` URIs) to async ``postgresql+psycopg://`` while
+    preserving query parameters such as ``sslmode=require``.
+    """
+    cleaned = url.strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
 class Base(AsyncAttrs, DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
 def build_async_engine(database_url: str, *, echo: bool = False) -> AsyncEngine:
-    is_sqlite = database_url.startswith("sqlite")
+    normalized_url = normalize_database_url(database_url)
+    is_sqlite = normalized_url.startswith("sqlite")
     kwargs: dict[str, Any] = {"echo": echo}
 
     if not is_sqlite:
         kwargs["pool_size"] = 5
         kwargs["max_overflow"] = 10
         kwargs["pool_pre_ping"] = True
+        kwargs["pool_recycle"] = 300
     else:
         kwargs["connect_args"] = {"timeout": SQLITE_BUSY_TIMEOUT_MS / 1000}
 
-    async_engine = create_async_engine(database_url, **kwargs)
+    async_engine = create_async_engine(normalized_url, **kwargs)
 
     if is_sqlite:
 

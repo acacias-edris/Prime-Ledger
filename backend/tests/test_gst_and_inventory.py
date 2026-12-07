@@ -19,6 +19,7 @@ from app.models.invoicing import Invoice
 from app.models.ledger import Ledger, Voucher
 from app.modules.tax_india.gst_calculator import validate_gstin
 from app.seed.dummy_company import seed_dummy_company
+from tests.conftest import build_test_auth_headers
 
 
 def _load_migration(filename: str):
@@ -58,12 +59,16 @@ async def m3_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def m3_client(m3_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    headers = await build_test_auth_headers(m3_session)
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield m3_session
 
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as ac:
         yield ac
     app.dependency_overrides.clear()
 

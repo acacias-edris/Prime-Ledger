@@ -61,9 +61,10 @@ async def test_strict_multi_company_tenant_isolation(
     headers_a = {"X-Company-Id": str(company_a_id)}
     headers_b = {"X-Company-Id": str(company_b_id)}
 
-    # Unknown X-Company-Id rejects cleanly with 404
+    # Unknown / unauthorized X-Company-Id rejects cleanly with 403 COMPANY_ACCESS_DENIED (M8 F1/F11)
     missing = await client.get("/api/v1/company", headers={"X-Company-Id": "999999"})
-    assert missing.status_code == 404
+    assert missing.status_code == 403
+    assert missing.json()["detail"]["error_code"] == "COMPANY_ACCESS_DENIED"
 
     ledgers_a = (await client.get("/api/v1/ledgers", headers=headers_a)).json()
     ledgers_b = (await client.get("/api/v1/ledgers", headers=headers_b)).json()

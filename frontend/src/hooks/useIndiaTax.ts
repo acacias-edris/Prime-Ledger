@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, buildQuery, requestJson, withTenantHeaders } from '../lib/api'
+import { ApiError, authorizedFetch, buildQuery, requestJson } from '../lib/api'
 import { ACCOUNTING_KEYS } from './useAccounting'
 import { GST_INVENTORY_KEYS } from '../api/gstInventory'
 
@@ -820,9 +820,8 @@ export const indiaTaxApi = {
     requestJson<Gstr1SummaryDTO>(`/tax/india/gstr1/${encodeURIComponent(period)}/summary`),
 
   downloadGstr1Json: async (period: string, strict = true): Promise<void> => {
-    const res = await fetch(
-      `/api/v1/tax/india/gstr1/${encodeURIComponent(period)}/export-json${buildQuery({ strict })}`,
-      { headers: withTenantHeaders() },
+    const res = await authorizedFetch(
+      `/tax/india/gstr1/${encodeURIComponent(period)}/export-json${buildQuery({ strict })}`,
     )
     if (!res.ok) throw await parseFetchError(res)
     const blob = await res.blob()
@@ -836,9 +835,9 @@ export const indiaTaxApi = {
   ): Promise<Gstr2bImportResponseDTO> => {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch(
-      `/api/v1/tax/india/gstr2b/${encodeURIComponent(period)}/import-json${buildQuery({ tolerance })}`,
-      { method: 'POST', headers: withTenantHeaders(), body: fd },
+    const res = await authorizedFetch(
+      `/tax/india/gstr2b/${encodeURIComponent(period)}/import-json${buildQuery({ tolerance })}`,
+      { method: 'POST', body: fd },
     )
     if (!res.ok) throw await parseFetchError(res)
     return (await res.json()) as Gstr2bImportResponseDTO
@@ -859,9 +858,8 @@ export const indiaTaxApi = {
     ),
 
   downloadGstr2bMismatchCsv: async (period: string, tolerance = '1.0000'): Promise<void> => {
-    const res = await fetch(
-      `/api/v1/tax/india/gstr2b/${encodeURIComponent(period)}/export-mismatch-csv${buildQuery({ tolerance })}`,
-      { headers: withTenantHeaders() },
+    const res = await authorizedFetch(
+      `/tax/india/gstr2b/${encodeURIComponent(period)}/export-mismatch-csv${buildQuery({ tolerance })}`,
     )
     if (!res.ok) throw await parseFetchError(res)
     const text = await res.text()
@@ -922,9 +920,8 @@ export const indiaTaxApi = {
     ),
 
   downloadForm26qCsv: async (quarter: TdsQuarter, fiscalYearId?: number): Promise<void> => {
-    const res = await fetch(
-      `/api/v1/tax/india/tds/form-26q/export-csv${buildQuery({ quarter, fiscal_year_id: fiscalYearId })}`,
-      { headers: withTenantHeaders() },
+    const res = await authorizedFetch(
+      `/tax/india/tds/form-26q/export-csv${buildQuery({ quarter, fiscal_year_id: fiscalYearId })}`,
     )
     if (!res.ok) throw await parseFetchError(res)
     const text = await res.text()
@@ -952,11 +949,13 @@ export const indiaTaxApi = {
     if (meta?.filingDate) fd.append('filing_date', meta.filingDate)
     if (meta?.arn) fd.append('arn', meta.arn)
     fd.append('file', file)
-    const res = await fetch(`/api/v1/tax/india/portal-snapshots/${encodeURIComponent(period)}`, {
-      method: 'POST',
-      headers: withTenantHeaders(),
-      body: fd,
-    })
+    const res = await authorizedFetch(
+      `/tax/india/portal-snapshots/${encodeURIComponent(period)}`,
+      {
+        method: 'POST',
+        body: fd,
+      },
+    )
     if (!res.ok) throw await parseFetchError(res)
     return (await res.json()) as GstPortalSnapshotReadDTO
   },
@@ -964,11 +963,13 @@ export const indiaTaxApi = {
   importGstr2aJson: async (period: string, file: File): Promise<Gstr2aImportResponseDTO> => {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch(`/api/v1/tax/india/gstr2a/${encodeURIComponent(period)}/import-json`, {
-      method: 'POST',
-      headers: withTenantHeaders(),
-      body: fd,
-    })
+    const res = await authorizedFetch(
+      `/tax/india/gstr2a/${encodeURIComponent(period)}/import-json`,
+      {
+        method: 'POST',
+        body: fd,
+      },
+    )
     if (!res.ok) throw await parseFetchError(res)
     return (await res.json()) as Gstr2aImportResponseDTO
   },
@@ -984,9 +985,8 @@ export const indiaTaxApi = {
     ),
 
   downloadGstr9Xlsx: async (fiscalYearId?: number): Promise<void> => {
-    const res = await fetch(
-      `/api/v1/tax/india/gstr9/export-xlsx${buildQuery({ fiscal_year_id: fiscalYearId })}`,
-      { headers: withTenantHeaders() },
+    const res = await authorizedFetch(
+      `/tax/india/gstr9/export-xlsx${buildQuery({ fiscal_year_id: fiscalYearId })}`,
     )
     if (!res.ok) throw await parseFetchError(res)
     const blob = await res.blob()

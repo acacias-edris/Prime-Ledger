@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError,
+  authorizedFetch,
   buildQuery,
   coreApi,
   requestJson,
-  withTenantHeaders,
   type ApiVoucherType,
   type AuditLogEntryDTO,
   type CompanyCreatePayload,
@@ -340,9 +340,8 @@ export const automationApi = {
   uploadOcrDocument: async (file: File): Promise<OcrDocumentDTO> => {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch('/api/v1/automation/ocr/upload', {
+    const res = await authorizedFetch('/automation/ocr/upload', {
       method: 'POST',
-      headers: withTenantHeaders(),
       body: fd,
     })
     if (!res.ok) {
@@ -645,7 +644,7 @@ export function useTenantBlobUrl(url: string | null | undefined, enabled: boolea
     let cancelled = false
     let createdUrl: string | null = null
 
-    fetch(url, { headers: withTenantHeaders() })
+    authorizedFetch(url)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         return res.blob()

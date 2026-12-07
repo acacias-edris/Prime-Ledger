@@ -1,6 +1,4 @@
-import { buildQuery, getActiveCompanyId, requestJson, withTenantHeaders } from '../lib/api'
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1'
+import { authorizedFetch, buildQuery, getActiveCompanyId, requestJson } from '../lib/api'
 
 export type ImportTarget = 'LEDGERS' | 'ITEMS' | 'VOUCHERS'
 
@@ -113,9 +111,8 @@ export const importsApi = {
     }),
 
   deletePreset: async (presetId: number): Promise<void> => {
-    const res = await fetch(`${API_BASE}/imports/presets/${presetId}`, {
+    const res = await authorizedFetch(`/imports/presets/${presetId}`, {
       method: 'DELETE',
-      headers: withTenantHeaders(),
     })
     if (!res.ok) throw await parseUploadError(res)
   },
@@ -136,9 +133,8 @@ export const importsApi = {
     fd.append('import_target', importTarget)
     fd.append('column_map_json', JSON.stringify(columnMap))
     fd.append('auto_create_masters', autoCreateMasters ? 'true' : 'false')
-    const res = await fetch(`${API_BASE}/imports/dry-run`, {
+    const res = await authorizedFetch('/imports/dry-run', {
       method: 'POST',
-      headers: withTenantHeaders(),
       body: fd,
     })
     if (!res.ok) throw await parseUploadError(res)
@@ -161,9 +157,8 @@ export const importsApi = {
     fd.append('import_target', importTarget)
     fd.append('column_map_json', JSON.stringify(columnMap))
     fd.append('auto_create_masters', autoCreateMasters ? 'true' : 'false')
-    const res = await fetch(`${API_BASE}/imports/commit`, {
+    const res = await authorizedFetch('/imports/commit', {
       method: 'POST',
-      headers: withTenantHeaders(),
       body: fd,
     })
     if (!res.ok) throw await parseUploadError(res)

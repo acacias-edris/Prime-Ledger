@@ -290,6 +290,7 @@ class IntegrationStatusItem(BaseModel):
     label: str
     mode: str
     configured: bool
+    key_hint: str | None = None
     description: str
 
 

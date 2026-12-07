@@ -5,7 +5,9 @@ import { WORKSPACE_NAV_META, type VoucherType } from './lib/dummyData'
 import type { InvoiceDetailDTO, InvoiceListItemDTO, InvoiceType } from './api/gstInventory'
 import { useCompanyContext, useDayBook, useLedgers } from './hooks/useAccounting'
 import { useKeymap } from './hooks/useKeymap'
-import { useTheme } from './hooks/useTheme'
+import { useTheme, type ThemeMode } from './hooks/useTheme'
+import { AuthProvider, useAuth } from './hooks/useAuth'
+import { AuthPage } from './features/auth/AuthPage'
 import {
   loadInitialWorkspacePersona,
   saveWorkspacePersona,
@@ -200,8 +202,15 @@ function parseLocationRoute(): ParsedRoute {
   }
 }
 
-export default function App() {
-  const { theme, toggleTheme } = useTheme()
+function AuthenticatedWorkspace({
+  theme,
+  onToggleTheme,
+}: {
+  theme: ThemeMode
+  onToggleTheme: () => void
+}) {
+  const { user, logout, resetDemo } = useAuth()
+  const [demoResetBusy, setDemoResetBusy] = useState(false)
 
   const initialRoute = useMemo(() => parseLocationRoute(), [])
   const [activeNav, setActiveNav] = useState<string>(initialRoute.nav)
@@ -728,6 +737,34 @@ export default function App() {
     [editingInvoiceId, handleSelectNav, navigateToPrintInvoice],
   )
 
+  const handleResetDemo = useCallback(async () => {
+    setDemoResetBusy(true)
+    try {
+      await resetDemo()
+      handleSelectNav('dashboard')
+      setToastMessage('Interactive demo sandbox reset to clean synthetic GST books.')
+    } catch (err) {
+      setToastMessage(
+        err instanceof Error ? err.message : 'Unable to reset demo sandbox.',
+      )
+    } finally {
+      setDemoResetBusy(false)
+    }
+  }, [handleSelectNav, resetDemo])
+
+  const handleQuickDemoAction = useCallback(
+    (action: 'invoice' | 'editlog' | 'excel') => {
+      if (action === 'invoice') {
+        navigateToNewInvoice('SALES')
+      } else if (action === 'editlog') {
+        handleOpenEditLogShortcut()
+      } else {
+        handleSelectNav('tax:ca-board')
+      }
+    },
+    [handleOpenEditLogShortcut, handleSelectNav, navigateToNewInvoice],
+  )
+
   const activeNavMeta = WORKSPACE_NAV_META.find((n) => n.id === activeNav)
 
   const renderWorkspace = () => {
@@ -966,8 +1003,13 @@ export default function App() {
         activeNav={activeNav}
         onSelectNav={handleSelectNav}
         company={companyQuery.data}
+        user={user}
+        onLogout={logout}
+        onResetDemo={handleResetDemo}
+        demoResetBusy={demoResetBusy}
+        onQuickDemoAction={handleQuickDemoAction}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={onToggleTheme}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenVoucher={handleOpenVoucher}
         onOpenShortcutSheet={() => setShortcutSheetOpen(true)}
@@ -1045,5 +1087,40 @@ export default function App() {
         </div>
       ) : null}
     </WorkspacePersonaContext>
+  )
+}
+
+function AuthGate() {
+  const { theme, toggleTheme } = useTheme()
+  const { isAuthenticated, isLoading } = useAuth()
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas px-4 text-primary-text">
+        <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface px-5 py-4 shadow-sm">
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-accent-foreground text-[13px] font-bold">
+            LP
+          </div>
+          <div>
+            <p className="text-[14px] font-semibold text-primary-text">LedgerPrime</p>
+            <p className="text-[12px] text-muted-text">Verifying session…</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return <AuthPage theme={theme} onToggleTheme={toggleTheme} />
+  }
+
+  return <AuthenticatedWorkspace theme={theme} onToggleTheme={toggleTheme} />
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AuthGate />
+    </AuthProvider>
   )
 }

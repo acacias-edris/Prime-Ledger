@@ -1,6 +1,4 @@
-import { buildQuery, getActiveCompanyId, withTenantHeaders } from '../lib/api'
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1'
+import { authorizedFetch, buildQuery, getActiveCompanyId } from '../lib/api'
 
 export type ColumnarRegisterType = 'SALES' | 'PURCHASE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LEDGER'
 
@@ -197,8 +195,8 @@ function parseFilenameFromHeader(headerValue: string | null, fallbackName: strin
 }
 
 async function fetchJsonWithTenant<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers: withTenantHeaders({ Accept: 'application/json' }),
+  const response = await authorizedFetch(path, {
+    headers: { Accept: 'application/json' },
   })
   if (!response.ok) {
     let message = `Request failed (${response.status})`
@@ -218,12 +216,12 @@ async function postBinaryDownload(
   payload: unknown,
   fallbackFilename: string,
 ): Promise<string> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await authorizedFetch(path, {
     method: 'POST',
-    headers: withTenantHeaders({
+    headers: {
       'Content-Type': 'application/json',
       Accept: 'application/octet-stream',
-    }),
+    },
     body: JSON.stringify(payload),
   })
   if (!response.ok) {

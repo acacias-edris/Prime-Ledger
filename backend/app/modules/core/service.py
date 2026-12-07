@@ -11,7 +11,9 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import begin_write_transaction
 from app.core.money import ZERO, quantize_money
+from app.core.tenancy import bind_postgres_rls_company
 from app.models.audit import AuditActionType, AuditEntityType
+from app.models.auth import CompanyMembership, CompanyRole, User
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab
 from app.models.inventory import Godown, UnitOfMeasure
@@ -131,19 +133,24 @@ def _pick_active_fy(fys: list[FiscalYear]) -> FiscalYear:
     return sorted(fys, key=lambda item: item.start_date, reverse=True)[0]
 
 
-async def list_companies(db: AsyncSession) -> list[CompanyListItemRead]:
-    companies = list(
-        (
-            await db.execute(
-                select(Company)
-                .options(selectinload(Company.fiscal_years))
-                .where(Company.is_active.is_(True))
-                .order_by(Company.id.asc())
-            )
-        )
-        .scalars()
-        .all()
+async def list_companies(
+    db: AsyncSession, *, user_id: int | None = None
+) -> list[CompanyListItemRead]:
+    stmt = (
+        select(Company)
+        .options(selectinload(Company.fiscal_years))
+        .where(Company.is_active.is_(True))
+        .order_by(Company.id.asc())
     )
+    if user_id is not None:
+        stmt = stmt.join(
+            CompanyMembership,
+            CompanyMembership.company_id == Company.id,
+        ).where(
+            CompanyMembership.user_id == user_id,
+            CompanyMembership.is_active.is_(True),
+        )
+    companies = list((await db.execute(stmt)).scalars().all())
     items: list[CompanyListItemRead] = []
     for comp in companies:
         if not comp.fiscal_years:
@@ -169,6 +176,7 @@ async def bootstrap_indian_company(
     db: AsyncSession,
     payload: CompanyCreateRequest,
     *,
+    current_user: User | None = None,
     commit: bool = True,
 ) -> CompanyListItemRead:
     if commit:
@@ -176,7 +184,10 @@ async def bootstrap_indian_company(
 
     existing = (
         await db.execute(
-            select(Company).where(Company.legal_name == payload.legal_name.strip())
+            select(Company).where(
+                Company.legal_name == payload.legal_name.strip(),
+                Company.is_active.is_(True),
+            )
         )
     ).scalar_one_or_none()
     if existing is not None:
@@ -198,6 +209,19 @@ async def bootstrap_indian_company(
     )
     db.add(company)
     await db.flush()
+
+    if current_user is not None:
+        db.add(
+            CompanyMembership(
+                user_id=current_user.id,
+                company_id=company.id,
+                role=CompanyRole.OWNER.value,
+                is_active=True,
+            )
+        )
+        await db.flush()
+
+    await bind_postgres_rls_company(db, company.id)
 
     fy_start = date(payload.fy_start_year, 4, 1)
     fy_end = date(payload.fy_start_year + 1, 3, 31)

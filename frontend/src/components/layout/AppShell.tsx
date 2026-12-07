@@ -14,6 +14,7 @@ import {
   Landmark,
   LayoutDashboard,
   ListTree,
+  LogOut,
   Menu,
   Moon,
   Package,
@@ -22,16 +23,19 @@ import {
   Plus,
   Radar,
   Receipt,
+  RotateCcw,
   Scale,
   Search,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   TrendingUp,
   UploadCloud,
   X,
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import type { AuthUser } from '../../lib/auth'
 import type { CompanyContextDTO } from '../../lib/api'
 import { CompanySwitcher } from './CompanySwitcher'
 import { HoldAltOverlay } from './HoldAltOverlay'
@@ -195,6 +199,11 @@ export interface AppShellProps {
   activeNav: string
   onSelectNav: (id: string) => void
   company?: CompanyContextDTO
+  user?: AuthUser | null
+  onLogout?: () => void
+  onResetDemo?: () => Promise<void>
+  demoResetBusy?: boolean
+  onQuickDemoAction?: (action: 'invoice' | 'editlog' | 'excel') => void
   theme: ThemeMode
   onToggleTheme: () => void
   onOpenCommandPalette: () => void
@@ -211,6 +220,11 @@ export function AppShell({
   activeNav,
   onSelectNav,
   company,
+  user,
+  onLogout,
+  onResetDemo,
+  demoResetBusy = false,
+  onQuickDemoAction,
   theme,
   onToggleTheme,
   onOpenCommandPalette,
@@ -223,6 +237,22 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { persona, setPersona } = useWorkspacePersona()
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('lp_demo_banner_dismissed') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  const dismissDemoBanner = () => {
+    setDemoBannerDismissed(true)
+    try {
+      window.sessionStorage.setItem('lp_demo_banner_dismissed', '1')
+    } catch {
+      // Ignore storage errors
+    }
+  }
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const splitMenuRef = useRef<HTMLDivElement>(null)
@@ -444,6 +474,20 @@ export function AppShell({
                 )}
               </button>
 
+              {onLogout ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetMobileNavOpen(false)
+                    onLogout()
+                  }}
+                  className="flex h-11 w-full items-center justify-between rounded-md border border-border-input bg-surface px-3 text-[13px] font-medium text-danger hover:bg-danger-bg cursor-pointer"
+                >
+                  <span>Sign Out{user ? ` (${user.full_name})` : ''}</span>
+                  <LogOut className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : null}
+
               <div>
                 <p className="text-[12px] font-semibold text-primary-text">{companyName}</p>
                 <p className="mt-0.5 code-mono text-[11px] text-muted-text">
@@ -588,8 +632,95 @@ export function AppShell({
                 </div>
               ) : null}
             </div>
+
+            {onLogout ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label="Sign out"
+                title={user ? `Signed in as ${user.email} — Sign Out` : 'Sign Out'}
+                className="hidden lg:inline-flex h-[var(--control-h)] items-center gap-1.5 rounded-md border border-border-input bg-surface px-2.5 text-[12px] font-medium text-muted-text hover:bg-muted hover:text-primary-text transition-colors duration-[var(--dur-fast)] cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Sign Out</span>
+              </button>
+            ) : null}
           </div>
         </header>
+
+        {/* Dismissible Portfolio Demo Sandbox Banner */}
+        {user?.is_demo_user && !demoBannerDismissed ? (
+          <div
+            role="region"
+            aria-label="Interactive Portfolio Demo Sandbox"
+            className="border-b border-border-subtle bg-surface px-4 py-2 lg:px-6 print:hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <span className="inline-flex items-center gap-1 rounded-sm border border-border-subtle bg-row-selected px-2 py-0.5 font-semibold text-accent">
+                  <Sparkles className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                  Interactive Demo · Synthetic Books
+                </span>
+                {onQuickDemoAction ? (
+                  <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onQuickDemoAction('invoice')}
+                      className="inline-flex items-center gap-1 rounded-sm border border-border-input bg-canvas px-2 py-0.5 text-[11px] font-medium text-primary-text hover:bg-muted cursor-pointer"
+                    >
+                      <Kbd>F8</Kbd>
+                      <span>GST Invoice</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onQuickDemoAction('editlog')}
+                      className="inline-flex items-center gap-1 rounded-sm border border-border-input bg-canvas px-2 py-0.5 text-[11px] font-medium text-primary-text hover:bg-muted cursor-pointer"
+                    >
+                      <Kbd>Alt+Q</Kbd>
+                      <span>MCA Edit Log</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onQuickDemoAction('excel')}
+                      className="inline-flex items-center gap-1 rounded-sm border border-border-input bg-canvas px-2 py-0.5 text-[11px] font-medium text-primary-text hover:bg-muted cursor-pointer"
+                    >
+                      <Kbd>Ctrl+E</Kbd>
+                      <span>CA Compliance</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onResetDemo ? (
+                  <button
+                    type="button"
+                    disabled={demoResetBusy}
+                    onClick={() => {
+                      void onResetDemo()
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border-input bg-canvas px-2.5 text-[12px] font-medium text-primary-text hover:bg-muted disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw
+                      className={cn('h-3.5 w-3.5', demoResetBusy ? 'animate-spin' : '')}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>{demoResetBusy ? 'Resetting…' : 'Reset Demo'}</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={dismissDemoBanner}
+                  aria-label="Dismiss demo banner"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-muted-text hover:bg-muted hover:text-primary-text cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {/* Print-Only Statutory Letterhead */}
         {!hidePrintLetterhead ? (

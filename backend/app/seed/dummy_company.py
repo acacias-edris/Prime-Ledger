@@ -8,8 +8,11 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import hash_password
 from app.core.database import AsyncSessionLocal
 from app.core.money import ZERO, quantize_money
+from app.core.tenancy import bind_postgres_rls_company
+from app.models.auth import CompanyMembership, CompanyRole, User
 from app.models.banking import BankAccount, CsvPreset
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
@@ -41,6 +44,85 @@ SEED_FY_LABEL = "FY 2026-27"
 
 SECOND_COMPANY_NAME = "Deccan Precision Components Pvt. Ltd."
 SECOND_COMPANY_GSTIN = "27AAACD1234F1Z" + compute_gstin_check_char("27AAACD1234F1Z")
+
+DEMO_USER_EMAIL = "demo@ledgerprime.in"
+DEMO_USER_PASSWORD = "DemoPass@2026"
+ADMIN_USER_EMAIL = "admin@ledgerprime.in"
+ADMIN_USER_PASSWORD = "AdminPass@2026"
+
+_CACHED_SEED_HASHES: dict[str, str] = {}
+
+
+def _get_cached_seed_hash(email: str, raw_password: str) -> str:
+    if email not in _CACHED_SEED_HASHES:
+        _CACHED_SEED_HASHES[email] = hash_password(raw_password)
+    return _CACHED_SEED_HASHES[email]
+
+
+async def ensure_seed_users_and_memberships(
+    db: AsyncSession, company_ids: list[int]
+) -> dict[str, int]:
+    """Idempotently seeds demo@ledgerprime.in + admin@ledgerprime.in and links OWNER memberships."""
+    specs = (
+        (DEMO_USER_EMAIL, "Portfolio Demo User", DEMO_USER_PASSWORD, True),
+        (ADMIN_USER_EMAIL, "Local Admin", ADMIN_USER_PASSWORD, False),
+    )
+    users_by_email: dict[str, User] = {}
+    users_created = 0
+    for email, full_name, raw_pw, is_demo in specs:
+        user = (
+            await db.execute(select(User).where(User.email == email))
+        ).scalar_one_or_none()
+        if user is None:
+            user = User(
+                email=email,
+                full_name=full_name,
+                hashed_password=_get_cached_seed_hash(email, raw_pw),
+                is_active=True,
+                is_demo_user=is_demo,
+            )
+            db.add(user)
+            await db.flush()
+            users_created += 1
+        else:
+            if not user.is_active:
+                user.is_active = True
+            if user.is_demo_user != is_demo:
+                user.is_demo_user = is_demo
+        users_by_email[email] = user
+
+    memberships_created = 0
+    for cid in company_ids:
+        for user in users_by_email.values():
+            existing_m = (
+                await db.execute(
+                    select(CompanyMembership).where(
+                        CompanyMembership.user_id == user.id,
+                        CompanyMembership.company_id == cid,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_m is None:
+                db.add(
+                    CompanyMembership(
+                        user_id=user.id,
+                        company_id=cid,
+                        role=CompanyRole.OWNER.value,
+                        is_active=True,
+                    )
+                )
+                memberships_created += 1
+            else:
+                if not existing_m.is_active:
+                    existing_m.is_active = True
+                if existing_m.role != CompanyRole.OWNER.value:
+                    existing_m.role = CompanyRole.OWNER.value
+
+    await db.flush()
+    return {
+        "users_created": users_created,
+        "memberships_created": memberships_created,
+    }
 
 # All 28 Standard Tally Prime Account Groups (15 Primary + 13 Sub-Groups)
 # Tuple: (code, name, parent_code, nature, is_primary, affects_gross_profit, display_order)
@@ -383,7 +465,10 @@ async def seed_dummy_company(
     # 1. Company
     company = (
         await db.execute(
-            select(Company).where(Company.legal_name == SEED_COMPANY_NAME)
+            select(Company).where(
+                Company.legal_name == SEED_COMPANY_NAME,
+                Company.is_active.is_(True),
+            )
         )
     ).scalar_one_or_none()
     if company is None:
@@ -403,6 +488,8 @@ async def seed_dummy_company(
     elif include_milestone3 and company.gstin != SEED_COMPANY_GSTIN:
         company.gstin = SEED_COMPANY_GSTIN
         await db.flush()
+
+    await bind_postgres_rls_company(db, company.id)
 
     # 2. Fiscal Year (FY 2026-27)
     fy = (
@@ -624,6 +711,7 @@ async def seed_dummy_company(
             await db.flush()
             bank_accounts_created += 1
 
+    user_stats = await ensure_seed_users_and_memberships(db, [company.id])
     await db.commit()
     summary: dict[str, int] = {
         "company_id": company.id,
@@ -632,6 +720,7 @@ async def seed_dummy_company(
         "ledgers_created": ledgers_created,
         "vouchers_created": vouchers_created,
         "bank_accounts_created": bank_accounts_created,
+        **user_stats,
     }
 
     if include_milestone3:
@@ -664,6 +753,8 @@ async def seed_milestone3_data(
         ).scalar_one_or_none()
     if company is None:
         raise RuntimeError("Seed company missing; run seed_dummy_company first.")
+
+    await bind_postgres_rls_company(db, company.id)
 
     if company.gstin != SEED_COMPANY_GSTIN:
         company.gstin = SEED_COMPANY_GSTIN
@@ -882,6 +973,7 @@ async def seed_milestone3_data(
         items_created += 1
 
     await db.commit()
+    await bind_postgres_rls_company(db, company.id)
 
     # Sample Posted Invoices (created via InvoicingService ONLY if 0 invoices exist)
     existing_inv_count = int(
@@ -1026,6 +1118,7 @@ async def seed_milestone3_data(
         ]
 
         for inv_payload in sample_invoices:
+            await bind_postgres_rls_company(db, company.id)
             await invoicing_service.create_invoice(
                 db, inv_payload, company_id=company.id
             )
@@ -1068,6 +1161,8 @@ async def seed_milestone5_data(
         ).scalar_one_or_none()
     if company is None:
         raise RuntimeError("Seed company missing; run seed_dummy_company first.")
+
+    await bind_postgres_rls_company(db, company.id)
 
     groups = {
         g.code: g
@@ -1249,7 +1344,10 @@ async def seed_second_indian_company(db: AsyncSession) -> dict[str, int]:
     """Idempotently seeds Deccan Precision Components Pvt. Ltd. (Maharashtra · 27, FY 2026-27)."""
     company = (
         await db.execute(
-            select(Company).where(Company.legal_name == SECOND_COMPANY_NAME)
+            select(Company).where(
+                Company.legal_name == SECOND_COMPANY_NAME,
+                Company.is_active.is_(True),
+            )
         )
     ).scalar_one_or_none()
     second_created = 0
@@ -1270,6 +1368,8 @@ async def seed_second_indian_company(db: AsyncSession) -> dict[str, int]:
         company = await db.get(Company, boot.id)
         assert company is not None
         second_created = 1
+
+    await bind_postgres_rls_company(db, company.id)
 
     fy = (
         await db.execute(
@@ -1466,6 +1566,7 @@ async def seed_second_indian_company(db: AsyncSession) -> dict[str, int]:
                 )
             )
 
+    await ensure_seed_users_and_memberships(db, [company.id])
     await db.commit()
     return {
         "second_company_id": company.id,
@@ -1473,6 +1574,16 @@ async def seed_second_indian_company(db: AsyncSession) -> dict[str, int]:
         "second_company_ledgers": ledgers_added,
         "second_company_vouchers": vouchers_added,
     }
+
+
+async def seed_demo_data(db: AsyncSession) -> dict[str, int]:
+    """Full synthetic portfolio sandbox seed (Bharat Hardware + Deccan Precision + demo/admin users)."""
+    return await seed_dummy_company(
+        db,
+        include_milestone3=True,
+        include_milestone5=True,
+        include_second_company=True,
+    )
 
 
 async def _main() -> None:

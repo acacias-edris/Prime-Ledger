@@ -1,8 +1,8 @@
 import {
   ApiError,
+  authorizedFetch,
   buildQuery,
   requestJson,
-  withTenantHeaders,
   type ApiVoucherType,
   type DrCr,
   type VoucherDTO,
@@ -303,9 +303,8 @@ export const bankingApi = {
       formData.append('date_window_days', String(options.dateWindowDays))
     }
 
-    const res = await fetch(`/api/v1/banking/accounts/${accountId}/import-csv`, {
+    const res = await authorizedFetch(`/banking/accounts/${accountId}/import-csv`, {
       method: 'POST',
-      headers: withTenantHeaders(),
       body: formData,
     })
     if (!res.ok) {
@@ -380,9 +379,7 @@ export const bankingApi = {
 
   downloadBrsCsv: async (accountId: number, asOfDate?: string): Promise<void> => {
     const qs = buildQuery({ as_of_date: asOfDate })
-    const res = await fetch(`/api/v1/banking/accounts/${accountId}/brs/export-csv${qs}`, {
-      headers: withTenantHeaders(),
-    })
+    const res = await authorizedFetch(`/banking/accounts/${accountId}/brs/export-csv${qs}`)
     if (!res.ok) {
       throw await parseErrorResponse(res)
     }

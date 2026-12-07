@@ -20,6 +20,7 @@ from app.models.automation import OcrDocument
 from app.models.ledger import Voucher
 from app.models.tax_compliance import TdsSection
 from app.seed.dummy_company import seed_dummy_company
+from tests.conftest import build_test_auth_headers
 
 
 def _load_migration(filename: str):
@@ -66,12 +67,16 @@ async def hardened_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]
 async def hardened_client(
     hardened_session: AsyncSession,
 ) -> AsyncGenerator[AsyncClient, None]:
+    headers = await build_test_auth_headers(hardened_session)
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield hardened_session
 
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as ac:
         yield ac
     app.dependency_overrides.clear()
 

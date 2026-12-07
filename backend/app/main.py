@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,8 +10,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
+from app.core.crypto import get_fernet
 from app.core.database import engine
+from app.core.security import SecurityMiddleware
 from app.modules.audit.router import router as audit_router
+from app.modules.auth.router import router as auth_router
 from app.modules.automation.router import router as automation_router
 from app.modules.banking.router import router as banking_router
 from app.modules.core.router import router as core_router
@@ -27,6 +31,8 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_production_readiness()
+    get_fernet()
     yield
     await engine.dispose()
 
@@ -37,12 +43,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(SecurityMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "Retry-After"],
 )
 
 
@@ -80,16 +88,18 @@ async def _handle_operational_error(
 
 
 @app.get("/api/v1/health", tags=["system"])
-async def health_check() -> dict[str, str]:
+async def health_check() -> dict[str, Any]:
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
     return {
         "status": "ok",
         "version": settings.app_version,
         "dialect": engine.dialect.name,
+        "demo_mode_enabled": settings.demo_mode_enabled,
     }
 
 
+app.include_router(auth_router)
 app.include_router(core_router)
 app.include_router(ledger_router)
 app.include_router(tax_india_router)

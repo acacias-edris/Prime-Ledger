@@ -1,4 +1,5 @@
 from app.models.audit import AuditActionType, AuditEntityType, AuditLog
+from app.models.auth import CompanyMembership, CompanyRole, User
 from app.models.automation import (
     CategorizationRule,
     OcrDocument,
@@ -119,6 +120,9 @@ __all__ = [
     "AuditLog",
     "AuditEntityType",
     "AuditActionType",
+    "User",
+    "CompanyMembership",
+    "CompanyRole",
     "CategorizationRule",
     "RecurringTemplate",
     "OcrDocument",

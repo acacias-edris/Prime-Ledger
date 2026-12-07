@@ -8,8 +8,11 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, 
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.security import enforce_demo_upload_limit, max_upload_bytes_for_user
 from app.core.tenancy import get_active_company_id
+from app.models.auth import User
 from app.models.banking import CsvPreset, StatementLineStatus
 from app.modules.banking import service
 from app.modules.banking.exceptions import CsvParseError, PayloadTooLargeError
@@ -63,6 +66,7 @@ async def import_csv_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     file: Annotated[UploadFile, File(...)],
     company_id: Annotated[int, Depends(get_active_company_id)],
+    current_user: Annotated[User, Depends(get_current_user)],
     preset: Annotated[CsvPreset | None, Form()] = None,
     auto_reconcile: Annotated[bool | None, Form()] = None,
     date_window_days: Annotated[int | None, Form(ge=0, le=30)] = None,
@@ -104,7 +108,8 @@ async def import_csv_endpoint(
         else:
             eff_window = 3
 
-    # Enforce strict 5 MB streaming ceiling without buffering unbounded payloads into RAM
+    # Enforce strict 5 MB (or 2 MB demo) streaming ceiling without buffering unbounded payloads into RAM
+    eff_limit = max_upload_bytes_for_user(current_user, MAX_CSV_BYTES)
     buf = bytearray()
     total_bytes = 0
     while True:
@@ -112,7 +117,8 @@ async def import_csv_endpoint(
         if not chunk:
             break
         total_bytes += len(chunk)
-        if total_bytes > MAX_CSV_BYTES:
+        enforce_demo_upload_limit(current_user, total_bytes)
+        if total_bytes > eff_limit:
             raise PayloadTooLargeError(
                 f"CSV upload exceeds the {MAX_CSV_BYTES // (1024 * 1024)} MB maximum file size."
             )
