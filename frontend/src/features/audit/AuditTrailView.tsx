@@ -150,11 +150,17 @@ export function AuditTrailView({ onOpenEditLog, onNotify }: AuditTrailViewProps)
         header: 'Actor & Reason',
         meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate text-[13px] font-medium text-primary-text">
+          <div className="min-w-0 max-w-[240px]">
+            <p
+              title={row.original.actor_name}
+              className="block max-w-[240px] truncate overflow-hidden text-[13px] font-medium text-primary-text"
+            >
               {row.original.actor_name}
             </p>
-            <p className="mt-0.5 truncate text-[12px] text-muted-text">
+            <p
+              title={row.original.edit_reason ?? undefined}
+              className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[12px] text-muted-text"
+            >
               {row.original.edit_reason ??
                 (row.original.field_diffs.length > 0
                   ? `${row.original.field_diffs.length} field change(s)`
@@ -380,43 +386,45 @@ export function AuditTrailView({ onOpenEditLog, onNotify }: AuditTrailViewProps)
         ) : null}
 
         <div className="table-scroll max-h-[680px] border-t border-border-row">
-          <table className="w-full min-w-[980px] border-collapse text-left">
-            <thead className="sticky top-0 z-[var(--z-sticky)] bg-table-header">
+          <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left">
+            <thead className="sticky top-0 z-10 bg-table-header">
               {table.getHeaderGroups().map((hg) => (
-                <tr key={hg.id} className="h-9 border-b border-border-row">
-                  {hg.headers.map((header) => {
+                <tr key={hg.id} className="min-h-9">
+                  {hg.headers.map((header, colIdx) => {
                     const meta = header.column.columnDef.meta as LedgerColumnMeta | undefined
                     const canSort = header.column.getCanSort()
                     const activeSort = sortingState.find((s) => s.id === header.column.id)
+                    const resolvedMinWidth = meta?.minWidth ?? meta?.width
                     return (
                       <th
                         key={header.id}
                         scope="col"
-                        style={meta?.width ? { width: meta.width } : undefined}
+                        style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                         onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                         className={cn(
-                          'group/th px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text whitespace-nowrap select-none',
+                          'group/th border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase leading-tight tracking-[0.05em] text-muted-text whitespace-normal select-none align-middle',
+                          colIdx === 0 && 'sticky left-0 z-20 sticky-first-col bg-table-header',
                           canSort && 'cursor-pointer hover:text-primary-text',
                           meta?.align === 'right' && 'text-right pr-4',
                         )}
                       >
                         <span
                           className={cn(
-                            'inline-flex items-center gap-1',
-                            meta?.align === 'right' && 'flex-row-reverse',
+                            'inline-flex max-w-[180px] items-center gap-1 whitespace-normal leading-tight',
+                            meta?.align === 'right' && 'flex-row-reverse text-right',
                           )}
                         >
                           <table.FlexRender header={header} />
                           {canSort ? (
                             activeSort ? (
                               activeSort.desc ? (
-                                <ArrowDown className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                                <ArrowDown className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                               ) : (
-                                <ArrowUp className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                                <ArrowUp className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                               )
                             ) : (
                               <ArrowUpDown
-                                className="h-3 w-3 opacity-0 group-hover/th:opacity-70"
+                                className="h-3 w-3 shrink-0 opacity-0 group-hover/th:opacity-70"
                                 strokeWidth={1.75}
                               />
                             )
@@ -431,9 +439,9 @@ export function AuditTrailView({ onOpenEditLog, onNotify }: AuditTrailViewProps)
             <tbody>
               {logsQuery.isLoading ? (
                 Array.from({ length: 6 }).map((_, idx) => (
-                  <tr key={`skel-${idx}`} className="h-12 border-b border-border-row">
+                  <tr key={`skel-${idx}`} className="h-12">
                     {columns.map((_c, colIdx) => (
-                      <td key={`skel-${idx}-${colIdx}`} className="px-3 py-2.5">
+                      <td key={`skel-${idx}-${colIdx}`} className="border-b border-border-row px-3.5 py-2.5">
                         <div className="h-3.5 w-full max-w-[120px] rounded-sm bg-muted animate-pulse" />
                       </td>
                     ))}
@@ -460,15 +468,20 @@ export function AuditTrailView({ onOpenEditLog, onNotify }: AuditTrailViewProps)
                         row.original.entity_ref,
                       )
                     }
-                    className="h-[52px] border-b border-border-row bg-surface hover:bg-row-hover transition-colors duration-[var(--dur-fast)] cursor-pointer"
+                    className="group/row h-[52px] bg-surface hover:bg-row-hover transition-colors duration-[var(--dur-fast)] cursor-pointer"
                   >
-                    {row.getAllCells().map((cell) => {
+                    {row.getAllCells().map((cell, colIdx) => {
                       const meta = cell.column.columnDef.meta as LedgerColumnMeta | undefined
+                      const resolvedMinWidth = meta?.minWidth ?? meta?.width
                       return (
                         <td
                           key={cell.id}
+                          style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                           className={cn(
-                            'px-3 py-2 align-middle text-primary-text',
+                            'border-b border-border-row px-3.5 py-2 align-middle text-primary-text',
+                            colIdx === 0 &&
+                              'sticky left-0 z-10 sticky-first-col bg-surface group-hover/row:bg-row-hover',
+                            (meta?.mono || meta?.align === 'right') && 'whitespace-nowrap',
                             meta?.align === 'right' && 'text-right pr-4',
                           )}
                         >

@@ -68,6 +68,9 @@ const WORKSPACE_COMMANDS = [
   { id: 'tax-ca-board', label: 'CA Compliance Board', meta: 'Multi-Client Filing & 3-Yr Time-Bar' },
   { id: 'audit-trail', label: 'Audit Trail (MCA Edit Log)', meta: 'SHA-256 Chain · v1/v2 Diffs' },
   { id: 'automation', label: 'Automation Center', meta: 'OCR Inbox · Bank Rules · Recurring · Setu AA & GSP' },
+  { id: 'bulk-import', label: 'Bulk Import Studio (CSV / Excel)', meta: 'Ledgers · Items · Vouchers' },
+  { id: 'cleanup-radar', label: 'Pre-Close Cleanup Radar', meta: '7 Health Checks · MSME 43B(h) · Rule 37' },
+  { id: 'invoice-studio', label: 'Visual Invoice & UPI QR Studio', meta: 'Layouts · Bank · Logo · UPI QR' },
 ]
 
 function getVoucherIcon(type: ApiVoucherType): ReactNode {

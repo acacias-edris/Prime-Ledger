@@ -6,8 +6,10 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Building2,
   CheckCircle2,
   History,
+  MessageCircle,
   Plus,
   Printer,
   Save,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { DECIMAL_INPUT_REGEX, fromScaledInt, toScaledInt } from '../../lib/decimal'
+import { buildGstr2bVendorChaserText, buildWhatsAppChaserUrl } from '../../lib/chaser'
 import { formatCurrency } from '../../lib/format'
 import {
   calculateGstInvoiceBigInt,
@@ -42,6 +45,7 @@ import {
 import {
   useTdsPreview,
   useTdsSections,
+  useVendorGrades,
   type DraftPurchasePayloadDTO,
   type TdsPreviewPayload,
 } from '../../hooks/useIndiaTax'
@@ -52,6 +56,7 @@ import { Input } from '../../components/ui/Input'
 import { Kbd } from '../../components/ui/Kbd'
 import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 import { UqcCombobox } from '../../components/ui/UqcCombobox'
+import { VendorGradeBadge } from '../../components/ui/VendorGradeBadge'
 
 export const INVOICE_BUILDER_FORM_ID = 'ledgerprime-invoice-builder-form'
 
@@ -159,6 +164,7 @@ export function InvoiceBuilderPage({
   const slabsQuery = useTaxSlabs()
   const unitsQuery = useUnits()
   const tdsSectionsQuery = useTdsSections(true)
+  const vendorGradesQuery = useVendorGrades()
   const postedInvoicesQuery = useInvoices({ status: 'POSTED' })
   const [selectedOriginalId, setSelectedOriginalId] = useState<number | null>(initialOriginalId)
   const [createPartyOpen, setCreatePartyOpen] = useState(false)
@@ -449,6 +455,15 @@ export function InvoiceBuilderPage({
     () => ledgers.find((l) => String(l.id) === watchedPartyId) ?? null,
     [ledgers, watchedPartyId],
   )
+
+  const selectedVendorGrade = useMemo(() => {
+    if (!selectedParty) return null
+    return (
+      (vendorGradesQuery.data?.vendors ?? []).find(
+        (v) => v.vendor_ledger_id === selectedParty.id,
+      ) ?? null
+    )
+  }, [selectedParty, vendorGradesQuery.data?.vendors])
 
   const isBuySideDoc = watchedType === 'PURCHASE' || watchedType === 'DEBIT_NOTE'
   const isSalesSide = !isBuySideDoc
@@ -1084,12 +1099,62 @@ export function InvoiceBuilderPage({
                   {errors.party_ledger_id.message}
                 </p>
               ) : selectedParty ? (
-                <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-text">
-                  <span className="code-mono">
-                    GSTIN: {selectedParty.party_gstin ?? 'Unregistered'}
-                  </span>
-                  <span>·</span>
-                  <span>State: {getGstStateName(selectedParty.party_state_code)}</span>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-text">
+                    <span className="code-mono">
+                      GSTIN: {selectedParty.party_gstin ?? 'Unregistered'}
+                    </span>
+                    <span>·</span>
+                    <span>State: {getGstStateName(selectedParty.party_state_code)}</span>
+                    {watchedType === 'PURCHASE' && selectedVendorGrade ? (
+                      <VendorGradeBadge
+                        grade={selectedVendorGrade.grade}
+                        matchRate={selectedVendorGrade.match_rate}
+                      />
+                    ) : null}
+                    {watchedType === 'PURCHASE' && selectedParty.is_msme_vendor ? (
+                      <Badge variant="warning">
+                        <Building2 className="h-3 w-3" />
+                        MSME 43B(h) · {selectedParty.msme_payment_terms_days ?? 45}d cap
+                        {selectedParty.msme_udyam_no ? ` (${selectedParty.msme_udyam_no})` : ''}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {watchedType === 'PURCHASE' &&
+                  selectedVendorGrade &&
+                  Number(selectedVendorGrade.gst_at_risk) > 0 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-[var(--status-warning-border)] bg-warning-bg px-2.5 py-1.5 text-[11.5px]">
+                      <span className="text-primary-text">
+                        ITC Risk:{' '}
+                        <span className="tabular-nums font-semibold">
+                          {formatCurrency(selectedVendorGrade.gst_at_risk)}
+                        </span>{' '}
+                        across {selectedVendorGrade.missing_in_2b_count + selectedVendorGrade.mismatched_bills} past bill(s)
+                      </span>
+                      <a
+                        href={buildWhatsAppChaserUrl(
+                          selectedParty.party_phone ?? selectedVendorGrade.party_phone,
+                          buildGstr2bVendorChaserText({
+                            companyName: company?.name ?? 'Our Team',
+                            vendorName: selectedParty.name,
+                            missingInvoices: selectedVendorGrade.missing_invoices.map((m) => ({
+                              invoiceNumber: m.supplier_invoice_no || m.invoice_number,
+                              invoiceDate: m.invoice_date,
+                              gstAmount: m.gst_at_risk,
+                              issueType: m.issue_type,
+                            })),
+                            totalGstAtRisk: selectedVendorGrade.gst_at_risk,
+                          }),
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        WhatsApp Chaser
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1327,28 +1392,28 @@ export function InvoiceBuilderPage({
           </CardHeader>
 
           <div className="table-scroll">
-            <table className="w-full min-w-[1220px] border-collapse text-left text-[13px]">
+            <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left text-[13px]">
               <thead className="bg-table-header">
-                <tr className="h-9 border-b border-border-row text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text">
-                  <th className="w-[220px] px-3 py-2">Item / Description</th>
-                  <th className="w-[150px] px-2.5 py-2">Godown</th>
-                  <th className="w-[90px] px-2.5 py-2">HSN/SAC</th>
-                  <th className="w-[96px] px-2.5 py-2 text-right">Qty</th>
-                  <th className="w-[164px] px-2.5 py-2">Unit (UQC)</th>
-                  <th className="w-[116px] px-2.5 py-2 text-right">Rate (₹)</th>
-                  <th className="w-[138px] px-2.5 py-2 text-right">Discount</th>
-                  <th className="w-[116px] px-2.5 py-2">GST Slab</th>
-                  <th className="w-[110px] px-2.5 py-2 text-right">Taxable</th>
+                <tr className="h-9 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text">
+                  <th className="min-w-[220px] px-3.5 py-2">Item / Description</th>
+                  <th className="min-w-[150px] px-3.5 py-2">Godown</th>
+                  <th className="min-w-[96px] px-3.5 py-2">HSN/SAC</th>
+                  <th className="min-w-[100px] px-3.5 py-2 text-right">Qty</th>
+                  <th className="min-w-[168px] px-3.5 py-2">Unit (UQC)</th>
+                  <th className="min-w-[120px] px-3.5 py-2 text-right">Rate (₹)</th>
+                  <th className="min-w-[144px] px-3.5 py-2 text-right">Discount</th>
+                  <th className="min-w-[120px] px-3.5 py-2">GST Slab</th>
+                  <th className="min-w-[116px] px-3.5 py-2 text-right">Taxable</th>
                   {preview.isInterState ? (
-                    <th className="w-[104px] px-2.5 py-2 text-right">IGST</th>
+                    <th className="min-w-[110px] px-3.5 py-2 text-right">IGST</th>
                   ) : (
                     <>
-                      <th className="w-[94px] px-2.5 py-2 text-right">CGST</th>
-                      <th className="w-[94px] px-2.5 py-2 text-right">SGST</th>
+                      <th className="min-w-[100px] px-3.5 py-2 text-right">CGST</th>
+                      <th className="min-w-[100px] px-3.5 py-2 text-right">SGST</th>
                     </>
                   )}
-                  <th className="w-[116px] px-3 py-2 text-right">Line Total</th>
-                  <th className="w-[46px] px-2 py-2 text-center">Del</th>
+                  <th className="min-w-[124px] px-3.5 py-2 text-right">Line Total</th>
+                  <th className="min-w-[52px] px-3 py-2 text-center">Del</th>
                 </tr>
               </thead>
               <tbody>

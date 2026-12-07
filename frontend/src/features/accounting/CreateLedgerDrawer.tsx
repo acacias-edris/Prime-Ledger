@@ -129,6 +129,7 @@ function findPresetGroup(
 const STATE_CODE_ENTRIES = Object.entries(INDIA_GST_STATE_CODES).sort(([a], [b]) =>
   a.localeCompare(b),
 )
+const UDYAM_REGEX = /^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/
 
 const createLedgerSchema = z.object({
   group_id: z.string().min(1, 'Select an account group'),
@@ -157,9 +158,19 @@ const createLedgerSchema = z.object({
     .refine((v) => v === '' || PAN_REGEX.test(v.toUpperCase()), {
       message: 'PAN must be 10 characters (e.g. AAACM3333C)',
     }),
+  party_phone: z.string().trim().max(24),
   deductee_type: z.enum(['INDIVIDUAL_HUF', 'COMPANY_OTHER']),
   default_tds_section_id: z.string(),
   credit_days: z.string().trim(),
+  is_msme_vendor: z.boolean(),
+  msme_udyam_no: z
+    .string()
+    .trim()
+    .max(24)
+    .refine((v) => v === '' || UDYAM_REGEX.test(v.toUpperCase()), {
+      message: 'Expected UDYAM-XX-00-0000000 format (e.g. UDYAM-MH-19-0012345)',
+    }),
+  msme_payment_terms_days: z.string().trim(),
 })
 
 type CreateLedgerFormInput = z.input<typeof createLedgerSchema>
@@ -225,9 +236,13 @@ function CreateLedgerDrawerDialog({
       party_gstin: '',
       party_state_code: '',
       party_pan: '',
+      party_phone: '',
       deductee_type: 'COMPANY_OTHER',
       default_tds_section_id: '',
       credit_days: '0',
+      is_msme_vendor: false,
+      msme_udyam_no: '',
+      msme_payment_terms_days: '45',
     },
   })
 
@@ -238,6 +253,8 @@ function CreateLedgerDrawerDialog({
   const watchedGstin = useWatch({ control, name: 'party_gstin' }) ?? ''
   const watchedPan = useWatch({ control, name: 'party_pan' }) ?? ''
   const watchedDeductee = useWatch({ control, name: 'deductee_type' }) ?? 'COMPANY_OTHER'
+  const watchedMsmeVendor = Boolean(useWatch({ control, name: 'is_msme_vendor' }))
+  const watchedUdyam = useWatch({ control, name: 'msme_udyam_no' }) ?? ''
 
   const handleClose = useCallback(() => {
     setServerError(null)
@@ -368,6 +385,10 @@ function CreateLedgerDrawerDialog({
 
     const explicitPan = data.party_pan.trim().toUpperCase()
     const effectivePan = explicitPan || parsedGstin?.pan || null
+    const parsedMsmeDays = Math.min(
+      45,
+      Math.max(1, Number.parseInt(data.msme_payment_terms_days || '45', 10) || 45),
+    )
 
     const payload: LedgerCreatePayload = {
       group_id: Number(data.group_id),
@@ -378,7 +399,13 @@ function CreateLedgerDrawerDialog({
       party_gstin: gstinNorm || null,
       party_state_code: data.party_state_code.trim() || null,
       party_pan: effectivePan,
+      party_phone: data.party_phone.trim() || null,
       credit_days: Math.max(0, Number.parseInt(data.credit_days || '0', 10) || 0),
+      is_msme_vendor: data.is_msme_vendor,
+      msme_udyam_no: data.is_msme_vendor
+        ? data.msme_udyam_no.trim().toUpperCase() || null
+        : null,
+      msme_payment_terms_days: data.is_msme_vendor ? parsedMsmeDays : null,
     }
 
     if (preset === 'VENDOR') {
@@ -688,13 +715,66 @@ function CreateLedgerDrawerDialog({
           </div>
         ) : null}
 
-        <Input
-          label="Default Credit Days"
-          type="number"
-          min={0}
-          className="tabular-mono"
-          {...register('credit_days')}
-        />
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <Input
+            label="WhatsApp / Contact Phone (Optional)"
+            placeholder="e.g. 9820112233"
+            className="tabular-mono"
+            {...register('party_phone')}
+          />
+          <Input
+            label="Default Credit Days"
+            type="number"
+            min={0}
+            className="tabular-mono"
+            {...register('credit_days')}
+          />
+        </div>
+
+        {/* MSME Sec 43B(h) Shield */}
+        <div className="rounded-md border border-border-subtle bg-canvas p-3.5 space-y-3">
+          <label className="flex cursor-pointer items-center justify-between gap-3">
+            <div>
+              <span className="block text-[13px] font-medium text-primary-text">
+                MSME Registered Supplier (Sec 43B(h) 45-Day Shield)
+              </span>
+              <span className="text-[11.5px] text-muted-text">
+                Tracks Micro &amp; Small Enterprise bills against the statutory 15–45 day tax deductibility cap.
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={watchedMsmeVendor}
+              onChange={(e) => setValue('is_msme_vendor', e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
+
+          {watchedMsmeVendor ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="Udyam Registration No."
+                placeholder="UDYAM-MH-19-0012345"
+                className="tabular-mono uppercase"
+                error={errors.msme_udyam_no?.message}
+                value={watchedUdyam}
+                onChange={(e) =>
+                  setValue('msme_udyam_no', String(e.target.value ?? '').toUpperCase(), {
+                    shouldValidate: true,
+                  })
+                }
+              />
+              <Input
+                label="Written Payment Cap (1–45 Days)"
+                type="number"
+                min={1}
+                max={45}
+                className="tabular-mono"
+                {...register('msme_payment_terms_days')}
+              />
+            </div>
+          ) : null}
+        </div>
       </form>
     </Drawer>
   )

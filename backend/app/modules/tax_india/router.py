@@ -24,6 +24,7 @@ from app.modules.tax_india import (
     service,
     tds_service,
     uqc_master,
+    vendor_grade_service,
     ytd_recon_service,
 )
 from app.modules.tax_india.schemas import (
@@ -59,6 +60,7 @@ from app.modules.tax_india.schemas import (
     TdsPreviewResponse,
     TdsSectionCreate,
     TdsSectionRead,
+    VendorGradesResponse,
     YtdGstReconResponse,
 )
 
@@ -570,4 +572,15 @@ async def get_ca_compliance_board_endpoint(
 ) -> CaComplianceBoardResponse:
     return await ytd_recon_service.get_ca_compliance_board(
         db, period_mmyyyy=period_mmyyyy
+    )
+
+
+@router.get("/vendor-grades", response_model=VendorGradesResponse)
+async def get_vendor_grades_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+    fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
+) -> VendorGradesResponse:
+    return await vendor_grade_service.get_vendor_grades(
+        db, company_id, fiscal_year_id=fiscal_year_id
     )

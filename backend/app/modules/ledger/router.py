@@ -13,6 +13,8 @@ from app.modules.ledger import service
 from app.modules.ledger.schemas import (
     AccountGroupRead,
     BalanceSheetReportRead,
+    BatchRecategorizeRequest,
+    BatchRecategorizeResponse,
     CompanyContextRead,
     DashboardKPIsRead,
     DayBookReportRead,
@@ -147,6 +149,15 @@ async def update_voucher_endpoint(
     company_id: Annotated[int, Depends(get_active_company_id)],
 ) -> VoucherRead:
     return await service.update_voucher(db, voucher_id, payload, company_id=company_id)
+
+
+@router.post("/vouchers/batch-recategorize", response_model=BatchRecategorizeResponse)
+async def batch_recategorize_vouchers_endpoint(
+    payload: BatchRecategorizeRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+) -> BatchRecategorizeResponse:
+    return await service.batch_recategorize_vouchers(db, payload, company_id=company_id)
 
 
 @router.post("/vouchers/{voucher_id}/cancel", response_model=VoucherCancelResponse)

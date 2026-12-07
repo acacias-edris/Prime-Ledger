@@ -111,15 +111,18 @@ export function LedgerStatementView({
       {
         accessorKey: 'particulars',
         header: 'Particulars',
-        meta: { align: 'left', minWidth: '210px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-medium text-primary-text">
+          <div className="min-w-0 max-w-[240px]">
+            <p
+              title={row.original.particulars}
+              className="block max-w-[240px] truncate overflow-hidden text-[14px] font-medium text-primary-text"
+            >
               {row.original.particulars}
             </p>
             <p
               title={row.original.narration}
-              className="mt-0.5 truncate text-[12px] text-muted-text"
+              className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[12px] text-muted-text"
             >
               {row.original.narration}
             </p>
@@ -129,7 +132,7 @@ export function LedgerStatementView({
       {
         accessorKey: 'debit_amount',
         header: 'Debit (₹)',
-        meta: { align: 'right', mono: true, width: '126px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '136px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const dr = formatBookAmountCell(row.original.debit_amount)
           return (
@@ -150,7 +153,7 @@ export function LedgerStatementView({
         meta: {
           align: 'right',
           mono: true,
-          width: '126px',
+          minWidth: '136px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
@@ -173,7 +176,7 @@ export function LedgerStatementView({
         meta: {
           align: 'right',
           mono: true,
-          width: '156px',
+          minWidth: '164px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
@@ -367,17 +370,17 @@ export function LedgerStatementView({
               <tr>
                 <td
                   colSpan={4}
-                  className="border-t-2 border-border-strong px-3 py-2.5 text-[14px] font-semibold text-primary-text"
+                  className="sticky left-0 z-20 bg-row-group sticky-first-col border-t-2 border-border-strong px-3.5 py-2.5 text-[14px] font-semibold text-primary-text whitespace-nowrap"
                 >
                   Period Totals &amp; Closing Balance ({entries.length} entries)
                 </td>
-                <td className="grand-total-num-cell px-3 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text">
+                <td className="grand-total-num-cell px-3.5 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text whitespace-nowrap">
                   {formatCurrency(stmt.period_debit, { showSymbol: false })}
                 </td>
-                <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text">
+                <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text whitespace-nowrap">
                   {formatCurrency(stmt.period_credit, { showSymbol: false })}
                 </td>
-                <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text">
+                <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[14px] font-semibold text-primary-text whitespace-nowrap">
                   {formatCurrency(stmt.closing_balance, { showSymbol: false })}
                   <span className="ml-1 text-[11px] font-medium text-muted-text">
                     {stmt.closing_dr_cr === 'DR' ? 'Dr' : 'Cr'}

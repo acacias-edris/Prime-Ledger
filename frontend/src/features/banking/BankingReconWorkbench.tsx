@@ -180,7 +180,7 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'txn_date',
         header: 'Date',
-        meta: { align: 'left', mono: true, width: '104px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, minWidth: '112px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[12.5px] text-muted-text">
             {formatDisplayDate(row.original.txn_date)}
@@ -190,26 +190,26 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'narration',
         header: 'Narration & Ref',
-        meta: { align: 'left', minWidth: '320px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '240px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const ln = row.original
           return (
-            <div className="min-w-0">
+            <div className="min-w-0 max-w-[240px]">
               <p
                 title={ln.narration}
-                className="truncate text-[13.5px] font-medium text-primary-text"
+                className="block max-w-[240px] truncate overflow-hidden text-[13.5px] font-medium text-primary-text"
               >
                 {ln.narration}
               </p>
               {ln.payment_mode || ln.extracted_ref ? (
-                <div className="mt-1 flex items-center gap-1.5 min-w-0 truncate">
+                <div className="mt-1 flex items-center gap-1.5 min-w-0 max-w-[240px] overflow-hidden">
                   {ln.payment_mode ? (
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
+                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-text">
                       {ln.payment_mode}
                     </span>
                   ) : null}
                   {ln.payment_mode && ln.extracted_ref ? (
-                    <span className="text-[11px] text-disabled-text" aria-hidden="true">
+                    <span className="shrink-0 text-[11px] text-disabled-text" aria-hidden="true">
                       ·
                     </span>
                   ) : null}
@@ -227,7 +227,7 @@ export function BankingReconWorkbench({
       {
         accessorKey: 'withdrawal',
         header: 'Withdrawal (₹)',
-        meta: { align: 'right', mono: true, width: '112px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '128px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const w = formatBookAmountCell(row.original.withdrawal)
           return (
@@ -249,7 +249,7 @@ export function BankingReconWorkbench({
         meta: {
           align: 'right',
           mono: true,
-          width: '112px',
+          minWidth: '128px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
@@ -779,11 +779,11 @@ export function BankingReconWorkbench({
                 <div className="table-scroll max-h-[620px]">
                   <table
                     aria-label="Bank Statement Lines"
-                    className="w-full min-w-[744px] table-fixed border-collapse text-left"
+                    className="w-max min-w-full table-auto border-separate border-spacing-0 text-left"
                   >
-                    <thead className="sticky top-0 z-[var(--z-sticky)] bg-table-header">
+                    <thead className="sticky top-0 z-10 bg-table-header">
                       {table.getHeaderGroups().map((hg) => (
-                        <tr key={hg.id} className="h-9 border-b border-border-row">
+                        <tr key={hg.id} className="min-h-9">
                           {hg.headers.map((header) => {
                             const meta = header.column.columnDef.meta as
                               | LedgerColumnMeta
@@ -792,34 +792,33 @@ export function BankingReconWorkbench({
                             const activeSort = sortingState.find(
                               (s) => s.id === header.column.id,
                             )
+                            const resolvedMinWidth = meta?.minWidth ?? meta?.width
                             return (
                               <th
                                 key={header.id}
                                 scope="col"
-                                style={{
-                                  ...(meta?.width ? { width: meta.width } : undefined),
-                                  ...(meta?.minWidth ? { minWidth: meta.minWidth } : undefined),
-                                }}
+                                style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                                 onClick={
                                   canSort
                                     ? header.column.getToggleSortingHandler()
                                     : undefined
                                 }
                                 className={cn(
-                                  'group py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text whitespace-nowrap select-none',
+                                  'group border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase leading-tight tracking-[0.05em] text-muted-text whitespace-normal select-none align-middle',
                                   meta?.align === 'right'
-                                    ? 'pl-2.5 pr-4 text-right'
+                                    ? 'pr-4 text-right'
                                     : meta?.align === 'center'
-                                      ? 'px-2 text-center'
-                                      : 'px-3',
+                                      ? 'text-center'
+                                      : '',
                                   canSort && 'cursor-pointer hover:text-primary-text',
                                   meta?.dividerLeft && 'border-l border-border-row',
                                 )}
                               >
                                 <span
                                   className={cn(
-                                    'inline-flex items-center gap-1',
-                                    meta?.align === 'right' && 'flex-row-reverse',
+                                    'inline-flex max-w-[180px] items-center gap-1 whitespace-normal leading-tight',
+                                    meta?.align === 'right' && 'flex-row-reverse text-right',
+                                    meta?.align === 'center' && 'justify-center text-center',
                                   )}
                                 >
                                   <table.FlexRender header={header} />
@@ -900,17 +899,19 @@ export function BankingReconWorkbench({
                                 const meta = cell.column.columnDef.meta as
                                   | LedgerColumnMeta
                                   | undefined
+                                const resolvedMinWidth = meta?.minWidth ?? meta?.width
                                 return (
                                   <td
                                     key={cell.id}
+                                    style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                                     className={cn(
-                                      'py-3 align-middle text-primary-text',
+                                      'border-b border-border-row px-3.5 py-3 align-middle text-primary-text',
                                       meta?.align === 'right'
-                                        ? 'num-cell pl-2.5 pr-4 font-medium text-right'
+                                        ? 'num-cell pr-4 font-medium text-right whitespace-nowrap'
                                         : meta?.align === 'center'
-                                          ? 'px-2 text-center'
-                                          : 'px-3',
-                                      meta?.mono && 'code-mono',
+                                          ? 'text-center'
+                                          : '',
+                                      meta?.mono && 'code-mono whitespace-nowrap',
                                       meta?.dividerLeft && 'border-l border-border-row',
                                     )}
                                   >

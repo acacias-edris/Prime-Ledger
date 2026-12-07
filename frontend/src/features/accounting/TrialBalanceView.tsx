@@ -58,11 +58,14 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         header: 'Ledger Account',
         meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-medium text-accent">
+          <div className="min-w-0 max-w-[240px]">
+            <p
+              title={row.original.ledger_name}
+              className="block max-w-[240px] truncate overflow-hidden text-[14px] font-medium text-accent"
+            >
               {row.original.ledger_name}
             </p>
-            <p className="mt-0.5 text-[11.5px] text-muted-text">
+            <p className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[11.5px] text-muted-text">
               <span className="code-mono">{row.original.ledger_code}</span> ·{' '}
               {row.original.group_name}
             </p>
@@ -72,7 +75,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
       {
         accessorKey: 'opening_debit',
         header: 'Opening Dr',
-        meta: { align: 'right', mono: true, width: '120px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '132px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.opening_debit),
       },
       {
@@ -81,7 +84,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.opening_credit),
@@ -92,7 +95,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.period_debit),
@@ -103,7 +106,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.period_credit),
@@ -114,7 +117,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '130px',
+          minWidth: '140px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.closing_debit, true),
@@ -125,7 +128,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '130px',
+          minWidth: '140px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.closing_credit, true),
@@ -154,7 +157,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
       {
         accessorKey: 'opening_debit',
         header: 'Opening Dr',
-        meta: { align: 'right', mono: true, width: '120px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '132px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.opening_debit),
       },
       {
@@ -163,7 +166,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.opening_credit),
@@ -174,7 +177,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.period_debit),
@@ -185,7 +188,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '120px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.period_credit),
@@ -196,7 +199,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '130px',
+          minWidth: '140px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.closing_debit, true),
@@ -207,7 +210,7 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
         meta: {
           align: 'right',
           mono: true,
-          width: '130px',
+          minWidth: '140px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => renderAmountCell(row.original.closing_credit, true),
@@ -218,25 +221,25 @@ export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalan
 
   const footerRow = tb ? (
     <tr>
-      <td className="grand-total-cell sticky left-0 z-[calc(var(--z-sticky)+3)] bg-row-group sticky-first-col px-3 py-2.5 text-[14px] font-bold text-primary-text">
+      <td className="grand-total-cell sticky left-0 z-30 bg-row-group sticky-first-col px-3.5 py-2.5 text-[14px] font-bold text-primary-text whitespace-nowrap">
         Grand Totals (INR)
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text">
+      <td className="grand-total-num-cell px-3.5 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_opening_debit, { showSymbol: false })}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_opening_credit, { showSymbol: false })}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_period_debit, { showSymbol: false })}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_period_credit, { showSymbol: false })}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[14px] font-bold text-primary-text">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[14px] font-bold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_debit, { showSymbol: false })}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 pr-4 text-right code-mono text-[14px] font-bold text-primary-text">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 pr-4 text-right code-mono text-[14px] font-bold text-primary-text whitespace-nowrap">
         {formatCurrency(tb.total_credit, { showSymbol: false })}
       </td>
     </tr>

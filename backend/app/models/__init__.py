@@ -22,6 +22,7 @@ from app.models.banking import (
 )
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
+from app.models.imports import ImportMappingPreset, ImportTarget
 from app.models.gst_recon import (
     GstFilingStatus,
     GstPortalSnapshot,
@@ -83,6 +84,8 @@ __all__ = [
     "GstPortalSnapshotType",
     "GstFilingStatus",
     "Gstr2aRecord",
+    "ImportMappingPreset",
+    "ImportTarget",
     "UnitOfMeasure",
     "Godown",
     "InventoryItem",

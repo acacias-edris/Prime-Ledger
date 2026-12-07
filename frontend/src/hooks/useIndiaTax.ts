@@ -713,6 +713,42 @@ export interface CaComplianceBoardResponseDTO {
   companies: CaCompanyComplianceRowDTO[]
 }
 
+export type VendorGradeType = 'A' | 'B' | 'C' | 'HOLD_RISK'
+
+export interface VendorRiskInvoiceDTO {
+  invoice_id: number
+  invoice_number: string
+  supplier_invoice_no?: string | null
+  invoice_date: string
+  tax_amount: string
+  issue_type: 'MISSING_IN_2B' | 'VALUE_MISMATCH'
+  gst_at_risk: string
+}
+
+export interface VendorGradeDTO {
+  vendor_ledger_id: number
+  vendor_name: string
+  vendor_gstin?: string | null
+  party_phone?: string | null
+  is_msme_vendor: boolean
+  msme_udyam_no?: string | null
+  grade: VendorGradeType
+  match_rate: string
+  total_bills: number
+  exact_matches: number
+  mismatched_bills: number
+  missing_in_2b_count: number
+  gst_at_risk: string
+  missing_invoices: VendorRiskInvoiceDTO[]
+}
+
+export interface VendorGradesResponseDTO {
+  company_id: number
+  total_vendors_scored: number
+  total_gst_at_risk: string
+  vendors: VendorGradeDTO[]
+}
+
 export const INDIA_TAX_KEYS = {
   all: ['india-tax'] as const,
   gstr1: (period: string) => [...INDIA_TAX_KEYS.all, 'gstr1', period] as const,
@@ -737,6 +773,8 @@ export const INDIA_TAX_KEYS = {
     [...INDIA_TAX_KEYS.all, 'gstr9', fiscalYearId ?? 'current'] as const,
   caBoard: (period?: string) =>
     [...INDIA_TAX_KEYS.all, 'ca-board', period ?? 'default'] as const,
+  vendorGrades: (fiscalYearId?: number) =>
+    [...INDIA_TAX_KEYS.all, 'vendor-grades', fiscalYearId ?? 'current'] as const,
 }
 
 async function parseFetchError(res: Response): Promise<ApiError> {
@@ -966,6 +1004,11 @@ export const indiaTaxApi = {
     requestJson<CaComplianceBoardResponseDTO>(
       `/tax/india/ca-compliance-board${buildQuery({ period_mmyyyy: period || undefined })}`,
     ),
+
+  getVendorGrades: (fiscalYearId?: number) =>
+    requestJson<VendorGradesResponseDTO>(
+      `/tax/india/vendor-grades${buildQuery({ fiscal_year_id: fiscalYearId })}`,
+    ),
 }
 
 export function useGstr1Summary(period: string) {
@@ -1190,5 +1233,12 @@ export function useCaComplianceBoard(period?: string) {
   return useQuery({
     queryKey: INDIA_TAX_KEYS.caBoard(period),
     queryFn: () => indiaTaxApi.getCaComplianceBoard(period),
+  })
+}
+
+export function useVendorGrades(fiscalYearId?: number) {
+  return useQuery({
+    queryKey: INDIA_TAX_KEYS.vendorGrades(fiscalYearId),
+    queryFn: () => indiaTaxApi.getVendorGrades(fiscalYearId),
   })
 }

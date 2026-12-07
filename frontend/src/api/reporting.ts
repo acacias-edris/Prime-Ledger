@@ -117,6 +117,60 @@ export interface AuditPackExportRequestDTO {
   include_zero_ledgers: boolean
 }
 
+export type HealthCheckCode =
+  | 'NEGATIVE_CASH_OR_BANK'
+  | 'UNCLEARED_SUSPENSE'
+  | 'DUPLICATE_VENDOR_BILLS'
+  | 'EXPENSE_OUTLIER_3X'
+  | 'RULE_37_180_DAY_CLIFF'
+  | 'MSME_43BH_45_DAY_CLIFF'
+  | 'UNRECONCILED_BANK_ITEMS'
+
+export interface HealthDrilldownRecordDTO {
+  entity_type: 'VOUCHER' | 'INVOICE' | 'LEDGER' | 'BANK_LINE'
+  entity_id: number
+  voucher_id?: number | null
+  ledger_id?: number | null
+  title: string
+  subtitle: string
+  reference_no?: string | null
+  record_date?: string | null
+  amount: string
+  days_aged?: number | null
+  limit_days?: number | null
+  msme_udyam_no?: string | null
+  party_phone?: string | null
+  metadata: Record<string, unknown>
+}
+
+export interface HealthCheckItemDTO {
+  code: HealthCheckCode
+  severity: 'CRITICAL' | 'WARNING' | 'INFO'
+  status: 'PASS' | 'FLAGGED'
+  title: string
+  description: string
+  count: number
+  impact_amount: string
+  drilldown_records: HealthDrilldownRecordDTO[]
+}
+
+export interface CleanupRadarSummaryDTO {
+  critical_count: number
+  warning_count: number
+  info_count: number
+  passed_checks: number
+  total_checks: number
+}
+
+export interface CleanupRadarResponseDTO {
+  company_id: number
+  from_date: string
+  to_date: string
+  as_of_date: string
+  summary: CleanupRadarSummaryDTO
+  checks: HealthCheckItemDTO[]
+}
+
 export function triggerBinaryDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
@@ -219,5 +273,18 @@ export const reportingApi = {
 
   exportAuditPack(payload: AuditPackExportRequestDTO): Promise<string> {
     return postBinaryDownload('/reports/audit-pack-xlsx', payload, 'ledgerprime-audit-pack.xlsx')
+  },
+
+  getCleanupRadar(params?: {
+    from_date?: string
+    to_date?: string
+    as_of_date?: string
+  }): Promise<CleanupRadarResponseDTO> {
+    const query = buildQuery({
+      from_date: params?.from_date,
+      to_date: params?.to_date,
+      as_of_date: params?.as_of_date,
+    })
+    return fetchJsonWithTenant<CleanupRadarResponseDTO>(`/reports/health-check${query}`)
   },
 }

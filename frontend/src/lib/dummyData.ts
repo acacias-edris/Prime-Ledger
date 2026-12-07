@@ -102,6 +102,9 @@ export const WORKSPACE_NAV_META: readonly WorkspaceNavMeta[] = [
   { id: 'banking', label: 'Banking & BRS', milestoneTag: 'M4' },
   { id: 'tax', label: 'GST & Tax', milestoneTag: 'M5' },
   { id: 'automation', label: 'Automation', milestoneTag: 'M7' },
+  { id: 'bulk-import', label: 'Bulk Import Studio' },
+  { id: 'cleanup-radar', label: 'Pre-Close Cleanup Radar' },
+  { id: 'invoice-studio', label: 'Visual Invoice Studio' },
 ]
 
 export const VOUCHER_TYPE_META: Record<VoucherType, VoucherTypeMeta> = {

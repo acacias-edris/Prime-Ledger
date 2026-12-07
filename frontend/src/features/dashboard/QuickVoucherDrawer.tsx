@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { AlertCircle, CheckCircle2, ExternalLink, History, Plus, Trash2, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Copy, ExternalLink, History, MessageCircle, Plus, ShieldAlert, Trash2, XCircle } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import {
   absBigInt,
@@ -10,6 +10,7 @@ import {
   fromScaledInt,
   toScaledInt,
 } from '../../lib/decimal'
+import { buildGstr2bVendorChaserText, buildWhatsAppChaserUrl } from '../../lib/chaser'
 import { formatCurrency } from '../../lib/format'
 import type { LedgerDTO, VoucherDTO } from '../../lib/api'
 import {
@@ -17,8 +18,10 @@ import {
   VOUCHER_TYPE_ORDER,
   type VoucherType,
 } from '../../lib/dummyData'
-import { useCreateVoucher, useLedgers, useUpdateVoucher } from '../../hooks/useAccounting'
+import { useCompanyContext, useCreateVoucher, useLedgers, useUpdateVoucher } from '../../hooks/useAccounting'
+import { useVendorGrades } from '../../hooks/useIndiaTax'
 import { Badge } from '../../components/ui/Badge'
+import { VendorGradeBadge } from '../../components/ui/VendorGradeBadge'
 import { Button } from '../../components/ui/Button'
 import { Drawer } from '../../components/ui/Drawer'
 import { Input } from '../../components/ui/Input'
@@ -105,7 +108,9 @@ export function QuickVoucherDrawer({
   const isInvoiceBacked = Boolean(editingVoucher?.invoice_id)
   const voucherVersion = editingVoucher?.version_seq ?? 1
   const meta = VOUCHER_TYPE_META[voucherType]
+  const companyQuery = useCompanyContext()
   const ledgersQuery = useLedgers()
+  const vendorGradesQuery = useVendorGrades()
   const createVoucher = useCreateVoucher()
   const updateVoucher = useUpdateVoucher()
   const [serverError, setServerError] = useState<string | null>(null)
@@ -274,6 +279,26 @@ export function QuickVoucherDrawer({
     }
   }, [watchedLines])
 
+  const paymentVendorRisk = useMemo(() => {
+    if (voucherType !== 'PAYMENT') return null
+    const gradeList = vendorGradesQuery.data?.vendors ?? []
+    if (gradeList.length === 0) return null
+    const gradeByLedgerId = new Map(gradeList.map((v) => [v.vendor_ledger_id, v]))
+    const ledgerByCode = new Map(ledgers.map((l) => [l.code, l]))
+    for (const ln of watchedLines) {
+      if (!ln?.accountCode) continue
+      const drAmt = toScaledInt(ln.debit)
+      if (drAmt <= 0n && watchedLines.some((x) => toScaledInt(x?.debit) > 0n)) continue
+      const ldg = ledgerByCode.get(ln.accountCode)
+      if (!ldg) continue
+      const vg = gradeByLedgerId.get(ldg.id)
+      if (vg && (vg.grade === 'C' || vg.grade === 'HOLD_RISK' || Number(vg.gst_at_risk) > 0)) {
+        return vg
+      }
+    }
+    return null
+  }, [ledgers, vendorGradesQuery.data?.vendors, voucherType, watchedLines])
+
   const onSubmit = async (data: QuickVoucherOutput) => {
     setServerError(null)
     if (editingVoucher) {
@@ -440,6 +465,64 @@ export function QuickVoucherDrawer({
           </div>
         ) : (
         <div className="space-y-3">
+          {paymentVendorRisk ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--status-warning-border)] bg-warning-bg px-3 py-2 text-[12px]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-warning" />
+                <VendorGradeBadge
+                  grade={paymentVendorRisk.grade}
+                  matchRate={paymentVendorRisk.match_rate}
+                />
+                <span className="font-medium text-primary-text">
+                  {paymentVendorRisk.vendor_name}:{' '}
+                  <span className="tabular-nums font-semibold">
+                    {formatCurrency(paymentVendorRisk.gst_at_risk)}
+                  </span>{' '}
+                  ITC at risk in GSTR-2B
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(() => {
+                  const msg = buildGstr2bVendorChaserText({
+                    companyName: companyQuery.data?.name ?? 'Our Team',
+                    vendorName: paymentVendorRisk.vendor_name,
+                    missingInvoices: paymentVendorRisk.missing_invoices.map((m) => ({
+                      invoiceNumber: m.supplier_invoice_no || m.invoice_number,
+                      invoiceDate: m.invoice_date,
+                      gstAmount: m.gst_at_risk,
+                      issueType: m.issue_type,
+                    })),
+                    totalGstAtRisk: paymentVendorRisk.gst_at_risk,
+                  })
+                  return (
+                    <>
+                      <a
+                        href={buildWhatsAppChaserUrl(paymentVendorRisk.party_phone, msg)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        <MessageCircle className="h-3 w-3 text-[var(--status-success-fg)]" />
+                        WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(msg)
+                          onNotify?.('ITC holdback reminder copied to clipboard.')
+                        }}
+                        className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </button>
+                    </>
+                  )
+                })()}
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-canvas px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-4 text-[13px]">
               <div>

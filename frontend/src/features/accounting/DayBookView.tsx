@@ -1,5 +1,17 @@
-import { useMemo, useState } from 'react'
-import { Ban, Download, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search, Sparkles } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import {
+  Ban,
+  Download,
+  FileSpreadsheet,
+  History,
+  Layers,
+  Pencil,
+  Printer,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { ApiVoucherStatus, ApiVoucherType, VoucherDTO } from '../../lib/api'
 import type { VoucherType } from '../../lib/dummyData'
@@ -8,11 +20,14 @@ import {
   formatCurrency,
   formatDisplayDate,
 } from '../../lib/format'
-import { useCancelVoucher, useDayBook } from '../../hooks/useAccounting'
+import { useCancelVoucher, useDayBook, useLedgers } from '../../hooks/useAccounting'
+import { useBatchRecategorize } from '../../hooks/useImports'
 import { useReportExportShortcut } from '../../hooks/useReporting'
 import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
+import { Drawer } from '../../components/ui/Drawer'
+import { LedgerCombobox } from '../../components/ui/LedgerCombobox'
 import {
   DataTable,
   type DataTableColumnDef,
@@ -48,9 +63,21 @@ export function DayBookView({
   const [search, setSearch] = useState('')
   const [exportOpen, setExportOpen] = useState(false)
   const [internalSelectedId, setInternalSelectedId] = useState<number | null>(null)
+  const [checkedIds, setCheckedIds] = useState<number[]>([])
+  const [recatOpen, setRecatOpen] = useState(false)
+  const [fromLedgerId, setFromLedgerId] = useState<number | null>(null)
+  const [toLedgerId, setToLedgerId] = useState<number | null>(null)
+  const [recatReason, setRecatReason] = useState('')
+  const [skipLocked, setSkipLocked] = useState(false)
+  const [recatError, setRecatError] = useState<string | null>(null)
+  const lastClickedIdxRef = useRef<number | null>(null)
   const selectedId = selectedVoucherId !== undefined ? selectedVoucherId : internalSelectedId
 
   useReportExportShortcut(true, () => setExportOpen(true))
+
+  const ledgersQuery = useLedgers()
+  const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
+  const batchRecatMutation = useBatchRecategorize()
 
   const dayBookQuery = useDayBook({
     from_date: fromDate || undefined,
@@ -62,6 +89,85 @@ export function DayBookView({
   const cancelVoucher = useCancelVoucher()
 
   const vouchers = useMemo(() => dayBookQuery.data?.vouchers ?? [], [dayBookQuery.data])
+  const visibleVoucherIdSet = useMemo(() => new Set(vouchers.map((v) => v.id)), [vouchers])
+  const activeCheckedIds = useMemo(
+    () => checkedIds.filter((id) => visibleVoucherIdSet.has(id)),
+    [checkedIds, visibleVoucherIdSet],
+  )
+  const checkedIdSet = useMemo(() => new Set(activeCheckedIds), [activeCheckedIds])
+  const allVisibleChecked =
+    vouchers.length > 0 && activeCheckedIds.length === vouchers.length
+
+  const toggleRowCheck = useCallback(
+    (rowIdx: number, voucherId: number, shiftKey: boolean) => {
+      setCheckedIds((prev) => {
+        const nextSet = new Set(prev.filter((id) => visibleVoucherIdSet.has(id)))
+        const currentlyChecked = nextSet.has(voucherId)
+        if (shiftKey && lastClickedIdxRef.current !== null) {
+          const start = Math.min(lastClickedIdxRef.current, rowIdx)
+          const end = Math.max(lastClickedIdxRef.current, rowIdx)
+          for (let i = start; i <= end; i += 1) {
+            const vid = vouchers[i]?.id
+            if (vid !== undefined) {
+              if (currentlyChecked) nextSet.delete(vid)
+              else nextSet.add(vid)
+            }
+          }
+        } else if (currentlyChecked) {
+          nextSet.delete(voucherId)
+        } else {
+          nextSet.add(voucherId)
+        }
+        return Array.from(nextSet)
+      })
+      lastClickedIdxRef.current = rowIdx
+    },
+    [visibleVoucherIdSet, vouchers],
+  )
+
+  const handleOpenRecatDrawer = () => {
+    setRecatError(null)
+    const selectedSet = new Set(activeCheckedIds)
+    const firstVoucher = vouchers.find((v) => selectedSet.has(v.id))
+    setFromLedgerId(firstVoucher?.lines[0]?.ledger_id ?? null)
+    setToLedgerId(null)
+    setRecatReason('')
+    setSkipLocked(false)
+    setRecatOpen(true)
+  }
+
+  const handleConfirmBatchRecat = async () => {
+    setRecatError(null)
+    if (!fromLedgerId || !toLedgerId) {
+      setRecatError('Select both Source Ledger and Destination Ledger.')
+      return
+    }
+    if (fromLedgerId === toLedgerId) {
+      setRecatError('Destination ledger must be different from Source ledger.')
+      return
+    }
+    if (recatReason.trim().length < 3) {
+      setRecatError('Enter an audit reason (min 3 characters) for MCA Edit Log.')
+      return
+    }
+    try {
+      const res = await batchRecatMutation.mutateAsync({
+        voucher_ids: activeCheckedIds,
+        from_ledger_id: fromLedgerId,
+        to_ledger_id: toLedgerId,
+        edit_reason: recatReason.trim(),
+        skip_locked: skipLocked,
+      })
+      setRecatOpen(false)
+      setCheckedIds([])
+      onNotify(
+        `Recategorized ${res.updated_count} voucher(s) · ${res.audit_events_written} MCA Edit Log entries written` +
+          (res.skipped_count > 0 ? ` (${res.skipped_count} locked skipped)` : ''),
+      )
+    } catch (err) {
+      setRecatError(err instanceof Error ? err.message : 'Batch recategorization failed.')
+    }
+  }
   const selectedVoucher = useMemo(
     () => vouchers.find((v) => v.id === selectedId) ?? null,
     [vouchers, selectedId],
@@ -86,9 +192,45 @@ export function DayBookView({
   const columns = useMemo<DataTableColumnDef<VoucherDTO>[]>(
     () => [
       {
+        id: '__select',
+        header: () => (
+          <input
+            type="checkbox"
+            aria-label="Select all vouchers"
+            checked={allVisibleChecked}
+            onChange={(e) => {
+              if (e.target.checked) {
+                setCheckedIds(vouchers.map((v) => v.id))
+              } else {
+                setCheckedIds([])
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="h-3.5 w-3.5 accent-[var(--accent-primary)] cursor-pointer"
+          />
+        ),
+        meta: { align: 'left', minWidth: '48px' } satisfies LedgerColumnMeta,
+        cell: ({ row }) => {
+          const isChecked = checkedIdSet.has(row.original.id)
+          return (
+            <input
+              type="checkbox"
+              aria-label={`Select voucher ${row.original.voucher_number}`}
+              checked={isChecked}
+              onChange={() => {}}
+              onClick={(e) => {
+                e.stopPropagation()
+                toggleRowCheck(row.index, row.original.id, e.shiftKey)
+              }}
+              className="h-3.5 w-3.5 accent-[var(--accent-primary)] cursor-pointer"
+            />
+          )
+        },
+      },
+      {
         accessorKey: 'voucher_date',
         header: 'Date',
-        meta: { align: 'left', mono: true, width: '116px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, minWidth: '118px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span
             className={cn(
@@ -103,7 +245,7 @@ export function DayBookView({
       {
         accessorKey: 'voucher_number',
         header: 'Voucher No.',
-        meta: { align: 'left', mono: true, width: '190px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, minWidth: '200px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const ver = row.original.version_seq ?? 1
           return (
@@ -150,7 +292,7 @@ export function DayBookView({
       {
         accessorKey: 'voucher_type',
         header: 'Type',
-        meta: { align: 'left', width: '104px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '108px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[12px] font-medium text-muted-text">
             {row.original.voucher_type}
@@ -160,15 +302,16 @@ export function DayBookView({
       {
         accessorKey: 'particulars',
         header: 'Particulars & Narration',
-        meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '240px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
           return (
-            <div className="min-w-0">
+            <div className="min-w-0 max-w-[240px]">
               <div className="flex items-center justify-between gap-2">
                 <p
+                  title={row.original.particulars}
                   className={cn(
-                    'truncate text-[14px] font-medium text-primary-text',
+                    'block max-w-[240px] truncate overflow-hidden text-[14px] font-medium text-primary-text',
                     cancelled && 'line-through text-disabled-text',
                   )}
                 >
@@ -178,7 +321,10 @@ export function DayBookView({
                   <StatusIndicator variant="neutral">{row.original.status}</StatusIndicator>
                 ) : null}
               </div>
-              <p className="mt-0.5 truncate text-[12px] text-muted-text">
+              <p
+                title={row.original.narration}
+                className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[12px] text-muted-text"
+              >
                 {row.original.narration}
               </p>
             </div>
@@ -188,7 +334,7 @@ export function DayBookView({
       {
         accessorKey: 'total_debit',
         header: 'Debit (₹)',
-        meta: { align: 'right', mono: true, width: '132px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '136px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
           return (
@@ -209,7 +355,7 @@ export function DayBookView({
         meta: {
           align: 'right',
           mono: true,
-          width: '132px',
+          minWidth: '136px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
@@ -227,7 +373,7 @@ export function DayBookView({
         },
       },
     ],
-    [onOpenEditLog, onOpenVoucherXRay],
+    [allVisibleChecked, checkedIdSet, onOpenEditLog, onOpenVoucherXRay, toggleRowCheck, vouchers],
   )
 
   return (
@@ -345,7 +491,7 @@ export function DayBookView({
           footer={
             <tr>
               <td
-                colSpan={4}
+                colSpan={5}
                 className="border-t-2 border-border-strong px-3 py-2.5 text-[14px] font-semibold text-primary-text"
               >
                 Posted Day Book Totals ({dayBookQuery.data?.posted_count ?? 0} posted
@@ -506,6 +652,115 @@ export function DayBookView({
         }}
         onSuccess={onNotify}
       />
+
+      {activeCheckedIds.length > 0 ? (
+        <div className="fixed bottom-4 left-1/2 z-[var(--z-sticky)] -translate-x-1/2 flex flex-wrap items-center gap-3 rounded-lg border border-border-strong bg-raised px-4 py-2.5 shadow-lg print:hidden">
+          <span className="text-[13px] font-semibold tabular-nums text-primary-text">
+            {activeCheckedIds.length} voucher{activeCheckedIds.length === 1 ? '' : 's'} selected
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            leftIcon={<Layers className="h-3.5 w-3.5" />}
+            onClick={handleOpenRecatDrawer}
+          >
+            Recategorize Ledger...
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<X className="h-3.5 w-3.5" />}
+            onClick={() => setCheckedIds([])}
+          >
+            Clear
+          </Button>
+        </div>
+      ) : null}
+
+      <Drawer
+        open={recatOpen}
+        onClose={() => setRecatOpen(false)}
+        title="Unlimited Batch Recategorize"
+        subtitle={`Safely reclassify ${activeCheckedIds.length} selected voucher(s) with SHA-256 MCA Edit Log audit entries.`}
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button variant="secondary" onClick={() => setRecatOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={batchRecatMutation.isPending}
+              onClick={() => void handleConfirmBatchRecat()}
+            >
+              Recategorize {activeCheckedIds.length} Vouchers
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {recatError ? (
+            <div className="rounded-md border border-[var(--status-danger-border)] bg-danger-bg px-3 py-2.5 text-[12.5px] font-medium text-danger">
+              {recatError}
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium text-primary-text">
+              Replace Source Ledger
+            </label>
+            <LedgerCombobox
+              ledgers={ledgers}
+              valueField="id"
+              value={fromLedgerId}
+              placeholder="Choose ledger currently inside selected vouchers..."
+              onChange={(val) => setFromLedgerId(val ? Number(val) : null)}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium text-primary-text">
+              With New Destination Ledger
+            </label>
+            <LedgerCombobox
+              ledgers={ledgers}
+              valueField="id"
+              value={toLedgerId}
+              placeholder="Choose new target ledger..."
+              onChange={(val) => setToLedgerId(val ? Number(val) : null)}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium text-primary-text">
+              MCA Audit Reason (min 3 characters)
+            </label>
+            <input
+              type="text"
+              value={recatReason}
+              onChange={(e) => setRecatReason(e.target.value)}
+              placeholder="e.g. Reclassify misc charges to Repairs & Maintenance"
+              className="h-[var(--control-h)] w-full rounded-sm border border-border-input bg-surface px-3 text-[13.5px] text-primary-text"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border-subtle bg-canvas p-3 text-[12.5px]">
+            <input
+              type="checkbox"
+              checked={skipLocked}
+              onChange={(e) => setSkipLocked(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+            />
+            <span>
+              <strong className="block text-primary-text">
+                Skip BRS / Fiscal Year / Invoice-locked vouchers
+              </strong>
+              <span className="text-muted-text">
+                When unchecked, locked vouchers fail atomically with HTTP 409 so zero partial edits occur.
+              </span>
+            </span>
+          </label>
+        </div>
+      </Drawer>
     </div>
   )
 }

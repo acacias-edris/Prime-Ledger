@@ -145,10 +145,10 @@ export function DataTable<TData extends object>({
           computedMaxHeight,
         )}
       >
-        <table className="w-full min-w-[680px] table-fixed border-collapse text-left">
-          <thead className="sticky top-0 z-[var(--z-sticky)] bg-table-header">
+        <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left">
+          <thead className="sticky top-0 z-10 bg-table-header">
             {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id} className="h-9 border-b border-border-row">
+              <tr key={headerGroup.id} className="min-h-9">
                 {headerGroup.headers.map((header, colIdx) => {
                   const meta = header.column.columnDef.meta as LedgerColumnMeta | undefined
                   const canSort = header.column.getCanSort()
@@ -158,20 +158,18 @@ export function DataTable<TData extends object>({
                       ? 'descending'
                       : 'ascending'
                     : 'none'
+                  const resolvedMinWidth = meta?.minWidth ?? meta?.width
 
                   return (
                     <th
                       key={header.id}
                       scope="col"
                       aria-sort={canSort ? ariaSort : undefined}
-                      style={{
-                        ...(meta?.width ? { width: meta.width } : undefined),
-                        ...(meta?.minWidth ? { minWidth: meta.minWidth } : undefined),
-                      }}
+                      style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                       onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                       className={cn(
-                        'group/th px-3 py-2 text-[11px] font-semibold uppercase leading-[1.2] tracking-[0.05em] text-muted-text whitespace-nowrap select-none align-middle',
-                        colIdx === 0 && 'sticky left-0 z-[calc(var(--z-sticky)+1)] sticky-first-col bg-table-header',
+                        'group/th border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase leading-tight tracking-[0.05em] text-muted-text whitespace-normal select-none align-middle',
+                        colIdx === 0 && 'sticky left-0 z-20 sticky-first-col bg-table-header',
                         canSort && 'cursor-pointer hover:text-primary-text',
                         meta?.widthClassName,
                         meta?.align === 'right' && 'text-right pr-4',
@@ -181,21 +179,22 @@ export function DataTable<TData extends object>({
                     >
                       <span
                         className={cn(
-                          'inline-flex items-center gap-1',
-                          meta?.align === 'right' && 'flex-row-reverse',
+                          'inline-flex max-w-[180px] items-center gap-1 whitespace-normal leading-tight',
+                          meta?.align === 'right' && 'flex-row-reverse text-right',
+                          meta?.align === 'center' && 'justify-center text-center',
                         )}
                       >
                         <table.FlexRender header={header} />
                         {canSort ? (
                           activeSort ? (
                             activeSort.desc ? (
-                              <ArrowDown className="h-3 w-3 text-accent" strokeWidth={1.75} aria-hidden="true" />
+                              <ArrowDown className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} aria-hidden="true" />
                             ) : (
-                              <ArrowUp className="h-3 w-3 text-accent" strokeWidth={1.75} aria-hidden="true" />
+                              <ArrowUp className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} aria-hidden="true" />
                             )
                           ) : (
                             <ArrowUpDown
-                              className="h-3 w-3 opacity-0 transition-opacity duration-[var(--dur-fast)] group-hover/th:opacity-70 group-focus-visible/th:opacity-70"
+                              className="h-3 w-3 shrink-0 opacity-0 transition-opacity duration-[var(--dur-fast)] group-hover/th:opacity-70 group-focus-visible/th:opacity-70"
                               strokeWidth={1.75}
                               aria-hidden="true"
                             />
@@ -212,9 +211,9 @@ export function DataTable<TData extends object>({
           <tbody>
             {loading ? (
               Array.from({ length: 8 }).map((_, rowIdx) => (
-                <tr key={`skeleton-${rowIdx}`} className={cn('border-b border-border-row', rowHeightClass)}>
+                <tr key={`skeleton-${rowIdx}`} className={cn(rowHeightClass)}>
                   {columns.map((_col, colIdx) => (
-                    <td key={`skeleton-${rowIdx}-${colIdx}`} className="px-3 py-2.5 align-top">
+                    <td key={`skeleton-${rowIdx}-${colIdx}`} className="border-b border-border-row px-3.5 py-2.5 align-top">
                       <div className="h-3.5 w-full max-w-[140px] rounded-sm bg-muted animate-pulse" />
                     </td>
                   ))}
@@ -245,7 +244,7 @@ export function DataTable<TData extends object>({
                       onRowActivate?.(row.original)
                     }}
                     className={cn(
-                      'border-b border-border-row transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]',
+                      'group/row transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]',
                       rowHeightClass,
                       onRowActivate && 'cursor-pointer',
                       isSelected
@@ -256,18 +255,26 @@ export function DataTable<TData extends object>({
                   >
                     {row.getAllCells().map((cell, colIdx) => {
                       const meta = cell.column.columnDef.meta as LedgerColumnMeta | undefined
+                      const resolvedMinWidth = meta?.minWidth ?? meta?.width
                       return (
                         <td
                           key={cell.id}
-                          style={meta?.minWidth ? { minWidth: meta.minWidth } : undefined}
+                          style={resolvedMinWidth ? { minWidth: resolvedMinWidth } : undefined}
                           className={cn(
-                            'px-3 pt-[10px] pb-2 align-top text-primary-text',
-                            colIdx === 0 && 'sticky left-0 z-[var(--z-sticky)] sticky-first-col bg-inherit',
+                            'border-b border-border-row px-3.5 pt-[10px] pb-2 align-top text-primary-text',
+                            colIdx === 0 &&
+                              cn(
+                                'sticky left-0 z-10 sticky-first-col',
+                                isSelected
+                                  ? 'bg-row-selected shadow-[inset_2px_0_0_0_var(--accent-primary)]'
+                                  : 'bg-surface group-hover/row:bg-row-hover',
+                              ),
                             density === 'compact' && 'py-1.5 align-middle',
+                            meta?.mono && 'code-mono',
+                            (meta?.mono || meta?.align === 'right') && 'whitespace-nowrap',
                             meta?.widthClassName,
                             meta?.align === 'right' && 'text-right pr-4',
                             meta?.align === 'center' && 'text-center',
-                            meta?.mono && 'code-mono',
                             meta?.dividerLeft && 'border-l border-border-row',
                           )}
                         >
@@ -282,7 +289,7 @@ export function DataTable<TData extends object>({
           </tbody>
 
           {footer && !loading && rows.length > 0 ? (
-            <tfoot className="sticky bottom-0 z-[calc(var(--z-sticky)+2)] bg-row-group shadow-[0_2px_0_0_var(--bg-row-group)] [&_td]:bg-row-group">
+            <tfoot className="sticky bottom-0 z-20 bg-row-group shadow-[0_2px_0_0_var(--bg-row-group)] [&_td]:bg-row-group">
               {footer}
             </tfoot>
           ) : null}

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -45,6 +46,7 @@ class Company(Base):
     state_code: Mapped[str] = mapped_column(String(8), nullable=False, default="09")
     gstin: Mapped[str | None] = mapped_column(String(32), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    invoice_template_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     number_format: Mapped[str] = mapped_column(
         String(24), nullable=False, default="INDIAN_LAKH"

@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import base64
 from datetime import date
+import re
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.money import MoneyStr
 from app.modules.ledger.schemas import FiscalYearRead
 from app.modules.tax_india.validators import VALID_STATE_CODES, validate_gstin
+
+_IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+_UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$")
+_LOGO_DATA_URL_RE = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$"
+)
+MAX_LOGO_BYTES = 153600  # 150 KB strict client/server limit
 
 
 class CompanyCreateRequest(BaseModel):
@@ -73,3 +84,83 @@ class FiscalYearCarryForwardResponse(BaseModel):
     total_opening_dr: MoneyStr
     total_opening_cr: MoneyStr
     difference: MoneyStr
+
+
+class InvoiceTemplateConfig(BaseModel):
+    layout: Literal["CLASSIC_GST", "CLEAN_MODERN", "COMPACT_SERVICE"] = "CLASSIC_GST"
+    header_style: Literal["MONOCHROME", "SUBTLE_SLATE", "CLASSIC_BORDERED"] = "MONOCHROME"
+    bank_name: str | None = Field(default=None, max_length=120)
+    bank_ifsc: str | None = Field(default=None, max_length=16)
+    bank_account_masked: str | None = Field(default=None, max_length=32)
+    bank_branch: str | None = Field(default=None, max_length=120)
+    upi_vpa: str | None = Field(default=None, max_length=320)
+    upi_payee_name: str | None = Field(default=None, max_length=120)
+    logo_data_url: str | None = None
+    signatory_title: str = Field(default="Authorised Signatory", max_length=80)
+    terms_and_conditions: str | None = Field(default=None, max_length=1000)
+    show_hsn: bool = True
+    show_uqc: bool = True
+    show_discount: bool = True
+    show_upi_qr: bool = True
+    show_bank_details: bool = True
+    show_batch_expiry: bool = True
+
+    @model_validator(mode="after")
+    def _validate_template(self) -> "InvoiceTemplateConfig":
+        if self.bank_ifsc is not None:
+            cleaned_ifsc = self.bank_ifsc.strip().upper()
+            if cleaned_ifsc:
+                if not _IFSC_RE.match(cleaned_ifsc):
+                    raise ValueError(
+                        "Invalid IFSC format. Expected 11 characters like HDFC0000482."
+                    )
+                self.bank_ifsc = cleaned_ifsc
+            else:
+                self.bank_ifsc = None
+
+        if self.upi_vpa is not None:
+            cleaned_vpa = self.upi_vpa.strip()
+            if cleaned_vpa:
+                if not _UPI_VPA_RE.match(cleaned_vpa):
+                    raise ValueError(
+                        "Invalid UPI VPA format. Expected handle@bank (e.g., bharathardware@upi)."
+                    )
+                self.upi_vpa = cleaned_vpa
+            else:
+                self.upi_vpa = None
+
+        if self.logo_data_url is not None:
+            raw_logo = self.logo_data_url.strip()
+            if not raw_logo:
+                self.logo_data_url = None
+            else:
+                if len(raw_logo) > MAX_LOGO_BYTES:
+                    raise ValueError(
+                        "Logo data URL exceeds maximum 150 KB size limit."
+                    )
+                m = _LOGO_DATA_URL_RE.match(raw_logo)
+                if m is None:
+                    raise ValueError(
+                        "Logo must be a valid base64 data:image/(png|jpeg|jpg|webp) URI; SVG and HTML URIs are forbidden."
+                    )
+                b64_part = re.sub(r"\s+", "", m.group(2))
+                try:
+                    decoded = base64.b64decode(b64_part, validate=True)
+                except Exception as exc:
+                    raise ValueError(f"Logo base64 payload is malformed: {exc}") from exc
+                if len(decoded) > MAX_LOGO_BYTES:
+                    raise ValueError(
+                        "Decoded logo image exceeds maximum 150 KB size limit."
+                    )
+                self.logo_data_url = raw_logo
+
+        if not self.signatory_title.strip():
+            self.signatory_title = "Authorised Signatory"
+        else:
+            self.signatory_title = self.signatory_title.strip()
+        return self
+
+
+class InvoiceTemplateRead(InvoiceTemplateConfig):
+    company_id: int
+    company_legal_name: str

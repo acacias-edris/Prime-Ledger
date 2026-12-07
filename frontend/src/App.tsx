@@ -6,6 +6,12 @@ import type { InvoiceDetailDTO, InvoiceListItemDTO, InvoiceType } from './api/gs
 import { useCompanyContext, useDayBook, useLedgers } from './hooks/useAccounting'
 import { useKeymap } from './hooks/useKeymap'
 import { useTheme } from './hooks/useTheme'
+import {
+  loadInitialWorkspacePersona,
+  saveWorkspacePersona,
+  WorkspacePersonaContext,
+  type WorkspacePersona,
+} from './hooks/useWorkspacePersona'
 import { AppShell } from './components/layout/AppShell'
 import { Button } from './components/ui/Button'
 import { Card } from './components/ui/Card'
@@ -36,6 +42,9 @@ import { BankingReconWorkbench } from './features/banking/BankingReconWorkbench'
 import { QUICK_ADD_RECON_FORM_ID } from './features/banking/ReconContextInspector'
 import { ComplianceHubPage, type IndiaTaxTab } from './features/tax/ComplianceHubPage'
 import { AutomationPage } from './features/automation/AutomationPage'
+import { BulkImportPage } from './features/imports/BulkImportPage'
+import { CleanupRadarView } from './features/reports/CleanupRadarView'
+import { InvoiceStudioView } from './features/settings/InvoiceStudioView'
 import {
   ColumnarRegisterView,
   type ColumnarRegisterInitialState,
@@ -175,6 +184,9 @@ function parseLocationRoute(): ParsedRoute {
     '/columnar-register': 'columnar-register',
     '/audit-trail': 'audit-trail',
     '/automation': 'automation',
+    '/bulk-import': 'bulk-import',
+    '/cleanup-radar': 'cleanup-radar',
+    '/invoice-studio': 'invoice-studio',
   }
   return {
     nav: simpleMap[path] ?? 'dashboard',
@@ -237,6 +249,27 @@ export default function App() {
   } | null>(null)
   const [xrayVoucherId, setXrayVoucherId] = useState<number | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [persona, setPersonaState] = useState<WorkspacePersona>(() =>
+    loadInitialWorkspacePersona(),
+  )
+
+  const setPersona = useCallback((next: WorkspacePersona) => {
+    setPersonaState(next)
+    saveWorkspacePersona(next)
+  }, [])
+
+  const togglePersona = useCallback(() => {
+    setPersonaState((prev) => {
+      const next: WorkspacePersona = prev === 'ACCOUNTANT' ? 'OWNER' : 'ACCOUNTANT'
+      saveWorkspacePersona(next)
+      return next
+    })
+  }, [])
+
+  const personaContextValue = useMemo(
+    () => ({ persona, setPersona, togglePersona }),
+    [persona, setPersona, togglePersona],
+  )
 
   const companyQuery = useCompanyContext()
   const dayBookQuery = useDayBook()
@@ -400,6 +433,9 @@ export default function App() {
         'columnar-register': '/columnar-register',
         'audit-trail': '/audit-trail',
         automation: '/automation',
+        'bulk-import': '/bulk-import',
+        'cleanup-radar': '/cleanup-radar',
+        'invoice-studio': '/invoice-studio',
       }
       if (pathMap[navId]) {
         pushPath(pathMap[navId])
@@ -879,6 +915,24 @@ export default function App() {
             onNotify={setToastMessage}
           />
         )
+      case 'bulk-import':
+        return (
+          <BulkImportPage
+            onNavigate={handleSelectNav}
+            onNotify={setToastMessage}
+          />
+        )
+      case 'cleanup-radar':
+        return (
+          <CleanupRadarView
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
+            onOpenLedgerStatement={handleOpenLedgerStatement}
+            onOpenBanking={() => handleSelectNav('banking')}
+            onNotify={setToastMessage}
+          />
+        )
+      case 'invoice-studio':
+        return <InvoiceStudioView onNotify={setToastMessage} />
       default:
         return (
           <Card className="my-4">
@@ -907,7 +961,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <WorkspacePersonaContext value={personaContextValue}>
       <AppShell
         activeNav={activeNav}
         onSelectNav={handleSelectNav}
@@ -990,6 +1044,6 @@ export default function App() {
           <span>{toastMessage}</span>
         </div>
       ) : null}
-    </>
+    </WorkspacePersonaContext>
   )
 }

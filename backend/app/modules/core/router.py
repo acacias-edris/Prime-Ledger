@@ -15,6 +15,8 @@ from app.modules.core.schemas import (
     FiscalYearCarryForwardResponse,
     FiscalYearCreateRequest,
     FiscalYearLockRequest,
+    InvoiceTemplateConfig,
+    InvoiceTemplateRead,
 )
 from app.modules.ledger.schemas import FiscalYearRead
 
@@ -84,3 +86,20 @@ async def carry_forward_fiscal_year_endpoint(
     return await service.carry_forward_fiscal_year(
         db, company_id, fy_id, payload
     )
+
+
+@router.get("/companies/current/invoice-template", response_model=InvoiceTemplateRead)
+async def read_current_invoice_template_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+) -> InvoiceTemplateRead:
+    return await service.get_company_invoice_template(db, company_id)
+
+
+@router.put("/companies/current/invoice-template", response_model=InvoiceTemplateRead)
+async def update_current_invoice_template_endpoint(
+    payload: InvoiceTemplateConfig,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+) -> InvoiceTemplateRead:
+    return await service.update_company_invoice_template(db, company_id, payload)

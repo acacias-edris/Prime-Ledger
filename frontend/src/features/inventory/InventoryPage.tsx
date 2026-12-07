@@ -434,11 +434,14 @@ export function InventoryPage({ onNotify }: InventoryPageProps) {
         header: 'Stock Item',
         meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-medium text-accent">
+          <div className="min-w-0 max-w-[240px]">
+            <p
+              title={row.original.name}
+              className="block max-w-[240px] truncate overflow-hidden text-[14px] font-medium text-accent"
+            >
               {row.original.name}
             </p>
-            <p className="mt-0.5 code-mono text-[11.5px] text-muted-text">
+            <p className="mt-0.5 code-mono text-[11.5px] text-muted-text whitespace-nowrap">
               HSN: {row.original.hsn_sac_code ?? '—'} · {row.original.unit_uqc}
             </p>
           </div>

@@ -973,3 +973,40 @@ class CaComplianceBoardResponse(BaseModel):
     as_of_date: date
     summary_counts: CaComplianceSummaryCounts
     companies: list[CaCompanyComplianceRow]
+
+
+VendorGradeType = Literal["A", "B", "C", "HOLD_RISK"]
+
+
+class VendorRiskInvoiceRead(BaseModel):
+    invoice_id: int
+    invoice_number: str
+    supplier_invoice_no: str | None = None
+    invoice_date: date
+    tax_amount: MoneyStr
+    issue_type: Literal["MISSING_IN_2B", "VALUE_MISMATCH"]
+    gst_at_risk: MoneyStr
+
+
+class VendorGradeRead(BaseModel):
+    vendor_ledger_id: int
+    vendor_name: str
+    vendor_gstin: str | None = None
+    party_phone: str | None = None
+    is_msme_vendor: bool = False
+    msme_udyam_no: str | None = None
+    grade: VendorGradeType
+    match_rate: MoneyStr
+    total_bills: int
+    exact_matches: int
+    mismatched_bills: int
+    missing_in_2b_count: int
+    gst_at_risk: MoneyStr
+    missing_invoices: list[VendorRiskInvoiceRead]
+
+
+class VendorGradesResponse(BaseModel):
+    company_id: int
+    total_vendors_scored: int
+    total_gst_at_risk: MoneyStr
+    vendors: list[VendorGradeRead]

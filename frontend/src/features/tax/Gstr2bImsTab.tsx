@@ -1,18 +1,23 @@
 import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   AlertTriangle,
+  Copy,
   Download,
   FilePlus2,
   FileUp,
+  MessageCircle,
   ShieldAlert,
 } from 'lucide-react'
 import { ApiError } from '../../lib/api'
+import { buildGstr2bVendorChaserText, buildWhatsAppChaserUrl } from '../../lib/chaser'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
+import { useCompanyContext } from '../../hooks/useAccounting'
 import {
   indiaTaxApi,
   useGstr2bRecon,
   useImportGstr2b,
   useUpdateImsAction,
+  useVendorGrades,
   type DraftPurchasePayloadDTO,
   type Gstr2bMissingIn2bItemDTO,
   type Gstr2bReconStatus,
@@ -20,6 +25,7 @@ import {
   type ImsAction,
 } from '../../hooks/useIndiaTax'
 import { Badge, type BadgeVariant } from '../../components/ui/Badge'
+import { VendorGradeBadge } from '../../components/ui/VendorGradeBadge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import {
@@ -68,9 +74,21 @@ export function Gstr2bImsTab({
   const [imsErrorBanner, setImsErrorBanner] = useState<string | null>(null)
   const [exportingCsv, setExportingCsv] = useState(false)
 
+  const companyQuery = useCompanyContext()
   const reconQuery = useGstr2bRecon(period, tolerance)
+  const vendorGradesQuery = useVendorGrades()
   const importMutation = useImportGstr2b()
   const imsMutation = useUpdateImsAction()
+
+  const vendorGrades = vendorGradesQuery.data?.vendors
+  const vendorGradesByGstin = useMemo(() => {
+    const m = new Map<string, NonNullable<typeof vendorGrades>[number]>()
+    for (const v of vendorGrades ?? []) {
+      if (v.vendor_gstin) m.set(v.vendor_gstin.toUpperCase(), v)
+      m.set(`NAME:${v.vendor_name.trim().toLowerCase()}`, v)
+    }
+    return m
+  }, [vendorGrades])
 
   const summary = reconQuery.data?.summary
   const portalRecords = useMemo(() => {
@@ -154,10 +172,20 @@ export function Gstr2bImsTab({
         header: 'Supplier & GSTIN',
         cell: ({ row }) => {
           const r = row.original
+          const vg =
+            (r.supplier_gstin
+              ? vendorGradesByGstin.get(r.supplier_gstin.toUpperCase())
+              : undefined) ??
+            (r.supplier_name
+              ? vendorGradesByGstin.get(`NAME:${r.supplier_name.trim().toLowerCase()}`)
+              : undefined)
           return (
             <div>
-              <div className="font-medium text-primary-text">
-                {r.supplier_name || 'Supplier'}
+              <div className="flex flex-wrap items-center gap-1.5 font-medium text-primary-text">
+                <span>{r.supplier_name || 'Supplier'}</span>
+                {vg ? (
+                  <VendorGradeBadge grade={vg.grade} matchRate={vg.match_rate} />
+                ) : null}
               </div>
               <div className="flex items-center gap-1.5 text-[11.5px] text-muted-text">
                 <span className="code-mono">{r.supplier_gstin}</span>
@@ -289,12 +317,65 @@ export function Gstr2bImsTab({
                   Draft Purchase
                 </Button>
               ) : null}
+              {r.recon_status === 'VALUE_MISMATCH' ? (() => {
+                const vg =
+                  (r.supplier_gstin
+                    ? vendorGradesByGstin.get(r.supplier_gstin.toUpperCase())
+                    : undefined) ??
+                  (r.supplier_name
+                    ? vendorGradesByGstin.get(`NAME:${r.supplier_name.trim().toLowerCase()}`)
+                    : undefined)
+                const msg = buildGstr2bVendorChaserText({
+                  companyName: companyQuery.data?.name ?? 'Our Team',
+                  vendorName: r.supplier_name || 'Supplier',
+                  missingInvoices: [
+                    {
+                      invoiceNumber: r.invoice_no,
+                      invoiceDate: r.invoice_date,
+                      gstAmount: r.variance_amount,
+                      issueType: 'VALUE_MISMATCH',
+                    },
+                  ],
+                  totalGstAtRisk: r.variance_amount,
+                })
+                return (
+                  <>
+                    <a
+                      href={buildWhatsAppChaserUrl(vg?.party_phone, msg)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-input bg-surface px-2 text-[11.5px] font-medium text-primary-text hover:bg-muted"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 text-success" />
+                      WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(msg)
+                        onNotify('Mismatch chaser copied to clipboard.')
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-input bg-surface px-2 text-[11.5px] font-medium text-primary-text hover:bg-muted cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </button>
+                  </>
+                )
+              })() : null}
             </div>
           )
         },
       },
     ],
-    [handleImsChange, imsMutation.isPending, onDraftPurchaseFrom2b],
+    [
+      companyQuery.data?.name,
+      handleImsChange,
+      imsMutation.isPending,
+      onDraftPurchaseFrom2b,
+      onNotify,
+      vendorGradesByGstin,
+    ],
   )
 
   const missing2bColumns = useMemo<DataTableColumnDef<Gstr2bMissingIn2bItemDTO>[]>(
@@ -302,14 +383,24 @@ export function Gstr2bImsTab({
       {
         accessorKey: 'supplier_name',
         header: 'Supplier & GSTIN',
-        cell: ({ row }) => (
-          <div>
-            <div className="font-medium text-primary-text">{row.original.supplier_name}</div>
-            <div className="code-mono text-[11.5px] text-muted-text">
-              {row.original.supplier_gstin ?? 'Unregistered'}
+        cell: ({ row }) => {
+          const vg =
+            (row.original.supplier_gstin
+              ? vendorGradesByGstin.get(row.original.supplier_gstin.toUpperCase())
+              : undefined) ??
+            vendorGradesByGstin.get(`NAME:${row.original.supplier_name.trim().toLowerCase()}`)
+          return (
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5 font-medium text-primary-text">
+                <span>{row.original.supplier_name}</span>
+                {vg ? <VendorGradeBadge grade={vg.grade} matchRate={vg.match_rate} /> : null}
+              </div>
+              <div className="code-mono text-[11.5px] text-muted-text">
+                {row.original.supplier_gstin ?? 'Unregistered'}
+              </div>
             </div>
-          </div>
-        ),
+          )
+        },
       },
       {
         accessorKey: 'invoice_number',
@@ -339,11 +430,55 @@ export function Gstr2bImsTab({
       },
       {
         accessorKey: 'recon_status',
-        header: 'Action',
-        cell: () => <Badge variant="danger">Follow Up Supplier</Badge>,
+        header: 'Chaser Action',
+        cell: ({ row }) => {
+          const r = row.original
+          const vg =
+            (r.supplier_gstin
+              ? vendorGradesByGstin.get(r.supplier_gstin.toUpperCase())
+              : undefined) ??
+            vendorGradesByGstin.get(`NAME:${r.supplier_name.trim().toLowerCase()}`)
+          const msg = buildGstr2bVendorChaserText({
+            companyName: companyQuery.data?.name ?? 'Our Team',
+            vendorName: r.supplier_name,
+            missingInvoices: [
+              {
+                invoiceNumber: r.supplier_invoice_no || r.invoice_number,
+                invoiceDate: r.invoice_date,
+                gstAmount: r.tax_total,
+                issueType: 'MISSING_IN_2B',
+              },
+            ],
+            totalGstAtRisk: r.tax_total,
+          })
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href={buildWhatsAppChaserUrl(vg?.party_phone, msg)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-input bg-surface px-2 text-[11.5px] font-medium text-primary-text hover:bg-muted"
+              >
+                <MessageCircle className="h-3.5 w-3.5 text-success" />
+                WhatsApp Chaser
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(msg)
+                  onNotify(`Copied chaser for ${r.supplier_invoice_no || r.invoice_number}`)
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-input bg-surface px-2 text-[11.5px] font-medium text-primary-text hover:bg-muted cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Message
+              </button>
+            </div>
+          )
+        },
       },
     ],
-    [],
+    [companyQuery.data?.name, onNotify, vendorGradesByGstin],
   )
 
   return (

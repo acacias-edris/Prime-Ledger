@@ -14,6 +14,7 @@ from app.modules.audit.router import router as audit_router
 from app.modules.automation.router import router as automation_router
 from app.modules.banking.router import router as banking_router
 from app.modules.core.router import router as core_router
+from app.modules.imports.router import router as imports_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.invoicing.router import router as invoicing_router
 from app.modules.ledger.exceptions import AccountingError
@@ -98,3 +99,4 @@ app.include_router(banking_router)
 app.include_router(audit_router)
 app.include_router(automation_router)
 app.include_router(reporting_router)
+app.include_router(imports_router)

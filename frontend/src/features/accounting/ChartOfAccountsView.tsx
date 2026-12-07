@@ -72,7 +72,7 @@ export function ChartOfAccountsView({
       {
         accessorKey: 'code',
         header: 'Code',
-        meta: { align: 'left', mono: true, width: '96px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, minWidth: '96px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="code-mono text-[13px] font-medium text-muted-text">
             {row.original.code}
@@ -84,12 +84,15 @@ export function ChartOfAccountsView({
         header: 'Ledger Name',
         meta: { align: 'left', minWidth: '220px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-medium text-accent">
+          <div className="min-w-0 max-w-[240px]">
+            <p
+              title={row.original.name}
+              className="block max-w-[240px] truncate overflow-hidden text-[14px] font-medium text-accent"
+            >
               {row.original.name}
             </p>
             {row.original.party_gstin ? (
-              <p className="mt-0.5 code-mono text-[11.5px] text-muted-text">
+              <p className="mt-0.5 code-mono text-[11.5px] text-muted-text whitespace-nowrap">
                 GSTIN: {row.original.party_gstin}
               </p>
             ) : null}
@@ -99,7 +102,7 @@ export function ChartOfAccountsView({
       {
         accessorKey: 'group_name',
         header: 'Account Group',
-        meta: { align: 'left', width: '180px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '180px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <span className="text-[13px] text-primary-text">{row.original.group_name}</span>
         ),
@@ -107,7 +110,7 @@ export function ChartOfAccountsView({
       {
         accessorKey: 'group_nature',
         header: 'Nature',
-        meta: { align: 'left', width: '112px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '112px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => (
           <Badge variant="neutral" icon={false}>
             {row.original.group_nature}
@@ -117,7 +120,7 @@ export function ChartOfAccountsView({
       {
         accessorKey: 'opening_balance',
         header: 'Opening (₹)',
-        meta: { align: 'right', mono: true, width: '148px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '148px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const isZero = toScaledInt(row.original.opening_balance) === 0n
           return isZero ? (

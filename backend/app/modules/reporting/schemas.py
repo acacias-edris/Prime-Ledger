@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -132,3 +132,59 @@ class AuditPackRequest(BaseModel):
         if not has_group and not has_ledgers:
             raise ValueError("Provide either group_id or a non-empty ledger_ids list.")
         return self
+
+
+HealthCheckCode = Literal[
+    "NEGATIVE_CASH_OR_BANK",
+    "UNCLEARED_SUSPENSE",
+    "DUPLICATE_VENDOR_BILLS",
+    "EXPENSE_OUTLIER_3X",
+    "RULE_37_180_DAY_CLIFF",
+    "MSME_43BH_45_DAY_CLIFF",
+    "UNRECONCILED_BANK_ITEMS",
+]
+
+
+class HealthDrilldownRecord(BaseModel):
+    entity_type: Literal["VOUCHER", "INVOICE", "LEDGER", "BANK_LINE"]
+    entity_id: int
+    voucher_id: int | None = None
+    ledger_id: int | None = None
+    title: str
+    subtitle: str
+    reference_no: str | None = None
+    record_date: date | None = None
+    amount: MoneyStr = ZERO
+    days_aged: int | None = None
+    limit_days: int | None = None
+    msme_udyam_no: str | None = None
+    party_phone: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class HealthCheckItemRead(BaseModel):
+    code: HealthCheckCode
+    severity: Literal["CRITICAL", "WARNING", "INFO"]
+    status: Literal["PASS", "FLAGGED"]
+    title: str
+    description: str
+    count: int = 0
+    impact_amount: MoneyStr = ZERO
+    drilldown_records: list[HealthDrilldownRecord] = Field(default_factory=list)
+
+
+class CleanupRadarSummary(BaseModel):
+    critical_count: int = 0
+    warning_count: int = 0
+    info_count: int = 0
+    passed_checks: int = 0
+    total_checks: int = 7
+
+
+class CleanupRadarResponse(BaseModel):
+    company_id: int
+    from_date: date
+    to_date: date
+    as_of_date: date
+    summary: CleanupRadarSummary
+    checks: list[HealthCheckItemRead]

@@ -20,17 +20,21 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Radar,
   Receipt,
   Scale,
   Search,
   ShoppingBag,
+  SlidersHorizontal,
   Sun,
   TrendingUp,
+  UploadCloud,
   X,
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { CompanyContextDTO } from '../../lib/api'
 import { CompanySwitcher } from './CompanySwitcher'
+import { HoldAltOverlay } from './HoldAltOverlay'
 import {
   COMPANY_PROFILE,
   VOUCHER_TYPE_META,
@@ -38,11 +42,13 @@ import {
   type VoucherType,
 } from '../../lib/dummyData'
 import type { ThemeMode } from '../../hooks/useTheme'
+import { useWorkspacePersona } from '../../hooks/useWorkspacePersona'
 import { Kbd } from '../ui/Kbd'
 
 export interface NavItem {
   id: string
   label: string
+  ownerLabel?: string
   section: 'core' | 'upcoming'
   milestoneTag?: string
   shortcut?: string
@@ -53,12 +59,14 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'dashboard',
     label: 'Dashboard',
+    ownerLabel: 'Pocket Brief',
     section: 'core',
     icon: <LayoutDashboard className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'invoices',
     label: 'Invoices',
+    ownerLabel: 'Bills & Sales',
     section: 'core',
     icon: <Receipt className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
@@ -79,72 +87,105 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'inventory',
     label: 'Inventory',
+    ownerLabel: 'Stock & Items',
     section: 'core',
     icon: <Package className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'coa',
     label: 'Chart of Accounts',
+    ownerLabel: 'Accounts List',
     section: 'core',
     icon: <ListTree className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'daybook',
     label: 'Day Book',
+    ownerLabel: 'All Entries',
     section: 'core',
     icon: <FileText className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'ledger-statement',
     label: 'Ledger Statement',
+    ownerLabel: 'Party Statement',
     section: 'core',
     icon: <BookOpen className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'trial-balance',
     label: 'Trial Balance',
+    ownerLabel: 'Summary Balance',
     section: 'core',
     icon: <Scale className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'profit-loss',
     label: 'Profit & Loss',
+    ownerLabel: 'Profit Overview',
     section: 'core',
     icon: <TrendingUp className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'balance-sheet',
     label: 'Balance Sheet',
+    ownerLabel: 'Net Worth',
     section: 'core',
     icon: <FileSpreadsheet className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'columnar-register',
     label: 'Columnar Register',
+    ownerLabel: 'Tax Pivot Sheet',
     section: 'core',
     icon: <Columns3 className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'banking',
     label: 'Banking & BRS',
+    ownerLabel: 'Bank & Cash',
     section: 'core',
     icon: <Landmark className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'tax',
     label: 'GST & Tax',
+    ownerLabel: 'Tax & GST',
     section: 'core',
     icon: <FileCheck2 className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
+    id: 'cleanup-radar',
+    label: 'Pre-Close Radar',
+    ownerLabel: 'Health Radar',
+    section: 'core',
+    icon: <Radar className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+  },
+  {
+    id: 'bulk-import',
+    label: 'Bulk Import Studio',
+    ownerLabel: 'Import Books',
+    section: 'core',
+    icon: <UploadCloud className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+  },
+  {
+    id: 'invoice-studio',
+    label: 'Invoice Studio',
+    ownerLabel: 'Invoice Look',
+    section: 'core',
+    icon: <SlidersHorizontal className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+  },
+  {
     id: 'audit-trail',
     label: 'Audit Trail (MCA)',
+    ownerLabel: 'Activity Log',
     section: 'core',
     icon: <History className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'automation',
     label: 'Automation',
+    ownerLabel: 'Auto Capture',
     section: 'core',
     icon: <Bot className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
@@ -181,6 +222,7 @@ export function AppShell({
   onNotify,
   children,
 }: AppShellProps) {
+  const { persona, setPersona } = useWorkspacePersona()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const splitMenuRef = useRef<HTMLDivElement>(null)
@@ -209,6 +251,8 @@ export function AppShell({
   const renderNavButton = (item: NavItem, isMobile: boolean) => {
     const isActive = item.id === activeNav
     const showLabel = isMobile || !sidebarCollapsed
+    const displayLabel =
+      persona === 'OWNER' && item.ownerLabel ? item.ownerLabel : item.label
 
     return (
       <button
@@ -218,7 +262,7 @@ export function AppShell({
           onSelectNav(item.id)
           if (isMobile) onSetMobileNavOpen(false)
         }}
-        title={!showLabel ? item.label : undefined}
+        title={!showLabel ? displayLabel : undefined}
         aria-current={isActive ? 'page' : undefined}
         className={cn(
           'flex h-[var(--control-h)] w-full items-center rounded-md px-3 text-[14px] font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] cursor-pointer',
@@ -232,9 +276,9 @@ export function AppShell({
           <span className={cn(isActive ? 'text-accent' : 'text-muted-text')}>
             {item.icon}
           </span>
-          {showLabel ? <span className="truncate">{item.label}</span> : null}
+          {showLabel ? <span className="truncate">{displayLabel}</span> : null}
         </span>
-        {showLabel && item.shortcut ? (
+        {persona === 'ACCOUNTANT' && showLabel && item.shortcut ? (
           <Kbd>{item.shortcut}</Kbd>
         ) : showLabel && item.milestoneTag ? (
           <span className="code-mono text-[10px] font-semibold uppercase text-disabled-text">
@@ -369,6 +413,24 @@ export function AppShell({
             {renderNavList(true)}
 
             <div className="border-t border-border-subtle p-4 space-y-3">
+              <div className="flex rounded-md border border-border-input bg-canvas p-0.5">
+                {(['ACCOUNTANT', 'OWNER'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setPersona(mode)}
+                    className={cn(
+                      'flex-1 rounded-sm py-1.5 text-[12px] font-medium transition-colors cursor-pointer',
+                      persona === mode
+                        ? 'bg-surface text-primary-text shadow-xs'
+                        : 'text-muted-text hover:text-primary-text',
+                    )}
+                  >
+                    {mode === 'ACCOUNTANT' ? 'Accountant' : 'Owner'}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
                 onClick={onToggleTheme}
@@ -411,6 +473,29 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <div
+              role="group"
+              aria-label="Workspace Persona"
+              className="hidden md:inline-flex h-[var(--control-h)] items-center rounded-md border border-border-input bg-canvas p-0.5"
+            >
+              {(['ACCOUNTANT', 'OWNER'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={persona === mode}
+                  onClick={() => setPersona(mode)}
+                  className={cn(
+                    'rounded-sm px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+                    persona === mode
+                      ? 'bg-surface text-primary-text shadow-xs'
+                      : 'text-muted-text hover:text-primary-text',
+                  )}
+                >
+                  {mode === 'ACCOUNTANT' ? 'Accountant' : 'Owner'}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={onOpenCommandPalette}
@@ -419,7 +504,7 @@ export function AppShell({
             >
               <Search className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span className="hidden md:inline">Go To ledger, voucher...</span>
-              <Kbd className="hidden md:inline-flex">Alt+G</Kbd>
+              {persona === 'ACCOUNTANT' ? <Kbd className="hidden md:inline-flex">Alt+G</Kbd> : null}
             </button>
 
             <button
@@ -462,8 +547,8 @@ export function AppShell({
                 className="inline-flex h-[var(--control-h)] items-center gap-2 rounded-l-md bg-accent px-3.5 text-[14px] font-medium text-accent-foreground hover:bg-accent-hover transition-colors duration-[var(--dur-fast)] cursor-pointer"
               >
                 <Plus className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-                <span>New Voucher</span>
-                <Kbd variant="on-accent">F8</Kbd>
+                <span>{persona === 'OWNER' ? 'New Bill' : 'New Voucher'}</span>
+                {persona === 'ACCOUNTANT' ? <Kbd variant="on-accent">F8</Kbd> : null}
               </button>
               <button
                 type="button"
@@ -555,6 +640,7 @@ export function AppShell({
           </button>
         </div>
       </div>
+      <HoldAltOverlay />
     </div>
   )
 }

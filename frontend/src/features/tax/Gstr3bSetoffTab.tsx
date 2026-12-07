@@ -345,13 +345,13 @@ export function Gstr3bSetoffTab({
             referenced <span className="code-mono">GSTR3B-{period}</span>.
           </p>
 
-          <div className="rounded-md border border-border-subtle">
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr className="border-b border-border-subtle bg-muted text-left text-[11.5px] uppercase text-muted-text">
-                  <th className="px-3 py-2">Ledger Account</th>
-                  <th className="px-3 py-2">Dr/Cr</th>
-                  <th className="px-3 py-2 text-right">Amount (₹)</th>
+          <div className="table-scroll rounded-md border border-border-subtle">
+            <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[13px]">
+              <thead className="sticky top-0 z-10 bg-table-header">
+                <tr className="bg-table-header text-left text-[11.5px] uppercase text-muted-text">
+                  <th className="px-3.5 py-2.5">Ledger Account</th>
+                  <th className="px-3.5 py-2.5">Dr/Cr</th>
+                  <th className="px-3.5 py-2.5 pr-4 text-right">Amount (₹)</th>
                 </tr>
               </thead>
               <tbody>

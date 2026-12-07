@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     UniqueConstraint,
     event,
@@ -125,6 +126,10 @@ class Ledger(Base):
             "deductee_type IN ('INDIVIDUAL_HUF', 'COMPANY_OTHER')",
             name="valid_deductee_type",
         ),
+        CheckConstraint(
+            "msme_payment_terms_days IS NULL OR (msme_payment_terms_days >= 1 AND msme_payment_terms_days <= 45)",
+            name="ck_ledgers_msme_payment_terms_43bh",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -159,6 +164,12 @@ class Ledger(Base):
         nullable=True,
     )
     credit_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    party_phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    is_msme_vendor: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    msme_udyam_no: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    msme_payment_terms_days: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     is_system_ledger: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )

@@ -12,7 +12,7 @@ from __future__ import annotations
 # =============================================================================
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
 import re
@@ -55,6 +55,9 @@ from app.modules.ledger.schemas import (
     AccountGroupRead,
     BalanceSheetReportRead,
     BalanceSheetSectionGroup,
+    BatchRecategorizeBlockedItem,
+    BatchRecategorizeRequest,
+    BatchRecategorizeResponse,
     CompanyContextRead,
     DashboardKPIsRead,
     DayBookReportRead,
@@ -301,6 +304,10 @@ def _ledger_audit_snapshot(ledger: Ledger) -> dict:
         "deductee_type": ledger.deductee_type,
         "default_tds_section_id": ledger.default_tds_section_id,
         "credit_days": ledger.credit_days,
+        "party_phone": ledger.party_phone,
+        "is_msme_vendor": bool(ledger.is_msme_vendor),
+        "msme_udyam_no": ledger.msme_udyam_no,
+        "msme_payment_terms_days": ledger.msme_payment_terms_days,
         "is_active": bool(ledger.is_active),
     }
 
@@ -738,6 +745,10 @@ async def list_ledgers(
                 deductee_type=ledger.deductee_type,
                 default_tds_section_id=ledger.default_tds_section_id,
                 credit_days=ledger.credit_days,
+                party_phone=ledger.party_phone,
+                is_msme_vendor=bool(ledger.is_msme_vendor),
+                msme_udyam_no=ledger.msme_udyam_no,
+                msme_payment_terms_days=ledger.msme_payment_terms_days,
                 is_system_ledger=ledger.is_system_ledger,
                 is_active=ledger.is_active,
             )
@@ -749,8 +760,11 @@ async def create_ledger(
     db: AsyncSession,
     payload: LedgerCreate,
     company_id: int | None = None,
+    *,
+    commit: bool = True,
 ) -> LedgerRead:
-    await begin_write_transaction(db)
+    if commit:
+        await begin_write_transaction(db)
     company = await _get_company(db, company_id)
     await _acquire_company_write_lock(db, company.id)
 
@@ -781,6 +795,10 @@ async def create_ledger(
         deductee_type=payload.deductee_type,
         default_tds_section_id=payload.default_tds_section_id,
         credit_days=payload.credit_days,
+        party_phone=payload.party_phone,
+        is_msme_vendor=bool(payload.is_msme_vendor),
+        msme_udyam_no=payload.msme_udyam_no,
+        msme_payment_terms_days=payload.msme_payment_terms_days,
         is_system_ledger=False,
         is_active=True,
     )
@@ -799,21 +817,25 @@ async def create_ledger(
             after_snapshot=_ledger_audit_snapshot(ledger),
             version_seq=1,
         )
-        await db.commit()
+        if commit:
+            await db.commit()
     except IntegrityError as exc:
-        await db.rollback()
+        if commit:
+            await db.rollback()
         raise DuplicateResourceError(
             f"A ledger with code '{ledger.code}' or name '{ledger.name}' already exists."
         ) from exc
     except OperationalError as exc:
-        await db.rollback()
+        if commit:
+            await db.rollback()
         if _is_sqlite_busy(exc):
             raise ConcurrencyConflictError(
                 "Ledger master is busy with another write; please retry."
             ) from exc
         raise
 
-    await db.refresh(ledger, attribute_names=["group"])
+    if commit:
+        await db.refresh(ledger, attribute_names=["group"])
     abs_bal, side = _split_signed_balance(
         _opening_signed(ledger), normal_nature=ledger.group.nature
     )
@@ -835,6 +857,10 @@ async def create_ledger(
         deductee_type=ledger.deductee_type,
         default_tds_section_id=ledger.default_tds_section_id,
         credit_days=ledger.credit_days,
+        party_phone=ledger.party_phone,
+        is_msme_vendor=bool(ledger.is_msme_vendor),
+        msme_udyam_no=ledger.msme_udyam_no,
+        msme_payment_terms_days=ledger.msme_payment_terms_days,
         is_system_ledger=ledger.is_system_ledger,
         is_active=ledger.is_active,
     )
@@ -890,6 +916,21 @@ async def update_ledger(
         ledger.default_tds_section_id = update_data["default_tds_section_id"]
     if "credit_days" in update_data and update_data["credit_days"] is not None:
         ledger.credit_days = update_data["credit_days"]
+    if "party_phone" in update_data:
+        ledger.party_phone = update_data["party_phone"]
+    if "is_msme_vendor" in update_data and update_data["is_msme_vendor"] is not None:
+        ledger.is_msme_vendor = bool(update_data["is_msme_vendor"])
+    if "msme_udyam_no" in update_data:
+        ledger.msme_udyam_no = update_data["msme_udyam_no"]
+    if "msme_payment_terms_days" in update_data:
+        ledger.msme_payment_terms_days = update_data["msme_payment_terms_days"]
+    if ledger.is_msme_vendor:
+        if ledger.msme_payment_terms_days is None:
+            ledger.msme_payment_terms_days = 45
+    else:
+        ledger.msme_payment_terms_days = None
+        if ledger.msme_udyam_no is not None:
+            raise InvalidVoucherError("msme_udyam_no requires is_msme_vendor=True.")
     if "is_active" in update_data and update_data["is_active"] is not None:
         ledger.is_active = bool(update_data["is_active"])
 
@@ -948,6 +989,10 @@ async def update_ledger(
         deductee_type=ledger.deductee_type,
         default_tds_section_id=ledger.default_tds_section_id,
         credit_days=ledger.credit_days,
+        party_phone=ledger.party_phone,
+        is_msme_vendor=bool(ledger.is_msme_vendor),
+        msme_udyam_no=ledger.msme_udyam_no,
+        msme_payment_terms_days=ledger.msme_payment_terms_days,
         is_system_ledger=ledger.is_system_ledger,
         is_active=ledger.is_active,
     )
@@ -2165,3 +2210,218 @@ async def get_dashboard_kpis(
         cancelled_vouchers=cancelled_v,
         trial_balance_balanced=(tb_dr == tb_cr),
     )
+
+
+async def batch_recategorize_vouchers(
+    db: AsyncSession,
+    payload: BatchRecategorizeRequest,
+    company_id: int | None = None,
+) -> BatchRecategorizeResponse:
+    """
+    Atomically reclassifies matching voucher lines from `from_ledger_id` to `to_ledger_id`
+    across unlimited selected vouchers, enforcing FY lock, Cancelled, Invoice-backed, and
+    BRS-reconciled guards plus per-voucher MCA Rule 3(1) edit log entries.
+    """
+    await begin_write_transaction(db)
+    try:
+        company = await _get_company(db, company_id)
+        await _acquire_company_write_lock(db, company.id)
+
+        from_ledger = await db.get(Ledger, payload.from_ledger_id)
+        if (
+            from_ledger is None
+            or from_ledger.company_id != company.id
+            or not from_ledger.is_active
+        ):
+            raise ResourceNotFoundError(
+                f"Source ledger id={payload.from_ledger_id} not found or inactive."
+            )
+
+        to_ledger = await db.get(Ledger, payload.to_ledger_id)
+        if (
+            to_ledger is None
+            or to_ledger.company_id != company.id
+            or not to_ledger.is_active
+        ):
+            raise ResourceNotFoundError(
+                f"Target ledger id={payload.to_ledger_id} not found or inactive."
+            )
+
+        unique_ids = payload.voucher_ids
+        vouchers_stmt = (
+            select(Voucher)
+            .options(
+                selectinload(Voucher.lines).selectinload(VoucherLine.ledger),
+                selectinload(Voucher.fiscal_year),
+            )
+            .where(Voucher.company_id == company.id, Voucher.id.in_(unique_ids))
+            .execution_options(populate_existing=True)
+        )
+        loaded_vouchers = list((await db.execute(vouchers_stmt)).scalars().all())
+        by_id = {v.id: v for v in loaded_vouchers}
+        if len(by_id) != len(unique_ids):
+            missing = [vid for vid in unique_ids if vid not in by_id]
+            raise ResourceNotFoundError(
+                f"Voucher ID(s) not found for active company: {missing}"
+            )
+
+        inv_rows = (
+            await db.execute(
+                select(Invoice.voucher_id).where(
+                    Invoice.company_id == company.id,
+                    Invoice.voucher_id.in_(unique_ids),
+                )
+            )
+        ).scalars().all()
+        invoice_backed_ids = {int(vid) for vid in inv_rows if vid is not None}
+
+        recon_rows = (
+            await db.execute(
+                select(VoucherLine.voucher_id)
+                .join(
+                    ReconciliationMatch,
+                    ReconciliationMatch.voucher_line_id == VoucherLine.id,
+                )
+                .where(
+                    ReconciliationMatch.company_id == company.id,
+                    VoucherLine.voucher_id.in_(unique_ids),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+        reconciled_ids = {int(vid) for vid in recon_rows}
+
+        blocked: list[BatchRecategorizeBlockedItem] = []
+        eligible: list[Voucher] = []
+
+        for vid in unique_ids:
+            v = by_id[vid]
+            fy = v.fiscal_year
+            if fy is None or fy.is_closed or fy.is_locked or (
+                fy.lock_date is not None and v.voucher_date <= fy.lock_date
+            ):
+                blocked.append(
+                    BatchRecategorizeBlockedItem(
+                        voucher_id=v.id,
+                        voucher_number=v.voucher_number,
+                        reason_code="LOCKED_FISCAL_YEAR",
+                        message=f"Voucher {v.voucher_number} is in a locked or closed fiscal period.",
+                    )
+                )
+                continue
+            if v.status == VoucherStatus.CANCELLED.value:
+                blocked.append(
+                    BatchRecategorizeBlockedItem(
+                        voucher_id=v.id,
+                        voucher_number=v.voucher_number,
+                        reason_code="CANCELLED_VOUCHER",
+                        message=f"Voucher {v.voucher_number} is CANCELLED and immutable.",
+                    )
+                )
+                continue
+            if v.id in invoice_backed_ids:
+                blocked.append(
+                    BatchRecategorizeBlockedItem(
+                        voucher_id=v.id,
+                        voucher_number=v.voucher_number,
+                        reason_code="INVOICE_BACKED_VOUCHER",
+                        message=(
+                            f"Voucher {v.voucher_number} is backed by a GST Invoice; "
+                            "edit via Invoice Editor."
+                        ),
+                    )
+                )
+                continue
+            if v.id in reconciled_ids:
+                blocked.append(
+                    BatchRecategorizeBlockedItem(
+                        voucher_id=v.id,
+                        voucher_number=v.voucher_number,
+                        reason_code="BRS_RECONCILED_VOUCHER",
+                        message=(
+                            f"Voucher {v.voucher_number} is reconciled in Banking BRS; "
+                            "unmatch first."
+                        ),
+                    )
+                )
+                continue
+
+            if any(ln.ledger_id == from_ledger.id for ln in v.lines):
+                eligible.append(v)
+
+        if blocked and not payload.skip_locked:
+            await db.rollback()
+            raise AccountingError(
+                f"{len(blocked)} selected voucher(s) cannot be recategorized due to statutory or reconciliation locks.",
+                status_code=409,
+                error_code=blocked[0].reason_code,
+                details={
+                    "blocked_vouchers": [b.model_dump() for b in blocked],
+                },
+            )
+
+        updated_ids: list[int] = []
+        audit_events_written = 0
+        now_utc = datetime.now(timezone.utc)
+
+        for v in eligible:
+            before_snap = _voucher_audit_snapshot(v)
+            was_posted = v.status == VoucherStatus.POSTED.value
+
+            v.version_seq = int(v.version_seq) + 1
+            if was_posted:
+                v.status = VoucherStatus.DRAFT.value
+                await db.flush()
+
+            for ln in v.lines:
+                if ln.ledger_id == from_ledger.id:
+                    ln.ledger_id = to_ledger.id
+                    ln.ledger = to_ledger
+            await db.flush()
+
+            if was_posted:
+                v.status = VoucherStatus.POSTED.value
+            v.updated_at = now_utc
+            await db.flush()
+
+            after_snap = _voucher_audit_snapshot(v)
+            await record_audit_event(
+                db,
+                company_id=company.id,
+                entity_type=AuditEntityType.VOUCHER.value,
+                entity_id=v.id,
+                entity_ref=v.voucher_number,
+                action_type=AuditActionType.UPDATE.value,
+                before_snapshot=before_snap,
+                after_snapshot=after_snap,
+                effective_date=v.voucher_date,
+                edit_reason=payload.edit_reason,
+                version_seq=int(v.version_seq),
+            )
+            updated_ids.append(v.id)
+            audit_events_written += 1
+
+        await db.commit()
+        return BatchRecategorizeResponse(
+            updated_count=len(updated_ids),
+            updated_voucher_ids=updated_ids,
+            skipped_count=len(blocked),
+            skipped=blocked,
+            from_ledger_name=from_ledger.name,
+            to_ledger_name=to_ledger.name,
+            audit_events_written=audit_events_written,
+        )
+    except AccountingError:
+        if db.in_transaction():
+            await db.rollback()
+        raise
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_busy(exc):
+            raise ConcurrencyConflictError(
+                "Ledger is busy with another transaction; please retry."
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise

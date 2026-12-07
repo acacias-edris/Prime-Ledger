@@ -189,17 +189,17 @@ export function Gstr9AnnualTab({ onNotify }: Gstr9AnnualTabProps) {
               </div>
             </CardHeader>
             <div className="table-scroll">
-              <table className="w-full border-collapse text-[12px]">
-                <thead>
-                  <tr className="border-b border-border-strong bg-muted text-left text-[11px] font-semibold uppercase tracking-wide text-secondary-text">
-                    <th className="px-3 py-2">Sec</th>
-                    <th className="px-3 py-2">Description</th>
-                    <th className="px-3 py-2 text-right">Taxable Value</th>
-                    <th className="px-3 py-2 text-right">IGST</th>
-                    <th className="px-3 py-2 text-right">CGST</th>
-                    <th className="px-3 py-2 text-right">SGST</th>
-                    <th className="px-3 py-2 text-right">Cess</th>
-                    <th className="px-3 py-2 text-right">Total Tax</th>
+              <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[12px]">
+                <thead className="sticky top-0 z-10 bg-table-header">
+                  <tr className="bg-table-header text-left text-[11px] font-semibold uppercase tracking-wide text-muted-text">
+                    <th className="px-3.5 py-2">Sec</th>
+                    <th className="px-3.5 py-2">Description</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">Taxable Value</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">IGST</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">CGST</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">SGST</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">Cess</th>
+                    <th className="px-3.5 py-2 pr-4 text-right">Total Tax</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -263,14 +263,14 @@ export function Gstr9AnnualTab({ onNotify }: Gstr9AnnualTabProps) {
                 <Badge variant="neutral">{data.gstr9.table_6.table_6_source}</Badge>
               </CardHeader>
               <div className="table-scroll">
-                <table className="w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr className="border-b border-border-strong bg-muted text-left text-[11px] font-semibold uppercase tracking-wide text-secondary-text">
-                      <th className="px-3 py-2">Line Item</th>
-                      <th className="px-3 py-2 text-right">IGST</th>
-                      <th className="px-3 py-2 text-right">CGST</th>
-                      <th className="px-3 py-2 text-right">SGST</th>
-                      <th className="px-3 py-2 text-right">Total</th>
+                <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[12px]">
+                  <thead className="sticky top-0 z-10 bg-table-header">
+                    <tr className="bg-table-header text-left text-[11px] font-semibold uppercase tracking-wide text-muted-text">
+                      <th className="px-3.5 py-2">Line Item</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">IGST</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">CGST</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">SGST</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Total</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -351,13 +351,13 @@ export function Gstr9AnnualTab({ onNotify }: Gstr9AnnualTabProps) {
                   <CardTitle>GSTR-9 Table 9 — Tax Payable vs Paid</CardTitle>
                 </CardHeader>
                 <div className="table-scroll">
-                  <table className="w-full border-collapse text-[12px]">
-                    <thead>
-                      <tr className="border-b border-border-strong bg-muted text-left text-[11px] font-semibold uppercase tracking-wide text-secondary-text">
-                        <th className="px-3 py-2">Head</th>
-                        <th className="px-3 py-2 text-right">Tax Payable</th>
-                        <th className="px-3 py-2 text-right">Paid via ITC</th>
-                        <th className="px-3 py-2 text-right">Paid in Cash</th>
+                  <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[12px]">
+                    <thead className="sticky top-0 z-10 bg-table-header">
+                      <tr className="bg-table-header text-left text-[11px] font-semibold uppercase tracking-wide text-muted-text">
+                        <th className="px-3.5 py-2">Head</th>
+                        <th className="px-3.5 py-2 pr-4 text-right">Tax Payable</th>
+                        <th className="px-3.5 py-2 pr-4 text-right">Paid via ITC</th>
+                        <th className="px-3.5 py-2 pr-4 text-right">Paid in Cash</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -391,13 +391,13 @@ export function Gstr9AnnualTab({ onNotify }: Gstr9AnnualTabProps) {
                 <CardTitle>GSTR-9C Table 9 — Rate-Wise Tax Reconciliation</CardTitle>
               </CardHeader>
               <div className="table-scroll">
-                <table className="w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr className="border-b border-border-strong bg-muted text-left text-[11px] font-semibold uppercase tracking-wide text-secondary-text">
-                      <th className="px-3 py-2">GST Rate Slab</th>
-                      <th className="px-3 py-2 text-right">Books Payable</th>
-                      <th className="px-3 py-2 text-right">GSTR-9 Tax</th>
-                      <th className="px-3 py-2 text-right">Variance</th>
+                <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[12px]">
+                  <thead className="sticky top-0 z-10 bg-table-header">
+                    <tr className="bg-table-header text-left text-[11px] font-semibold uppercase tracking-wide text-muted-text">
+                      <th className="px-3.5 py-2">GST Rate Slab</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Books Payable</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">GSTR-9 Tax</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Variance</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -428,14 +428,14 @@ export function Gstr9AnnualTab({ onNotify }: Gstr9AnnualTabProps) {
                 </Badge>
               </CardHeader>
               <div className="table-scroll">
-                <table className="w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr className="border-b border-border-strong bg-muted text-left text-[11px] font-semibold uppercase tracking-wide text-secondary-text">
-                      <th className="px-3 py-2">HSN</th>
-                      <th className="px-3 py-2">UQC</th>
-                      <th className="px-3 py-2 text-right">Rate %</th>
-                      <th className="px-3 py-2 text-right">Qty</th>
-                      <th className="px-3 py-2 text-right">Taxable</th>
+                <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-[12px]">
+                  <thead className="sticky top-0 z-10 bg-table-header">
+                    <tr className="bg-table-header text-left text-[11px] font-semibold uppercase tracking-wide text-muted-text">
+                      <th className="px-3.5 py-2">HSN</th>
+                      <th className="px-3.5 py-2">UQC</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Rate %</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Qty</th>
+                      <th className="px-3.5 py-2 pr-4 text-right">Taxable</th>
                     </tr>
                   </thead>
                   <tbody>

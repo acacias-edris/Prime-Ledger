@@ -2,12 +2,34 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.money import ZERO, MoneyInput, MoneyStr
 from app.models.ledger import AccountNature, DrCr, VoucherStatus, VoucherType
+
+_UDYAM_RE = re.compile(r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
+_PHONE_CLEAN_RE = re.compile(r"[\s().-]+")
+
+
+def _normalize_phone(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = _PHONE_CLEAN_RE.sub("", raw.strip())
+    return cleaned or None
+
+
+def _normalize_udyam(raw: str | None) -> str | None:
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip().upper()
+    if not _UDYAM_RE.match(cleaned):
+        raise ValueError(
+            "msme_udyam_no must match UDYAM-XX-00-0000000 (for example UDYAM-UP-01-0001234)."
+        )
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +100,10 @@ class LedgerCreate(BaseModel):
     deductee_type: str = Field(default="COMPANY_OTHER", max_length=20)
     default_tds_section_id: int | None = None
     credit_days: int = Field(default=0, ge=0, le=3650)
+    party_phone: str | None = Field(default=None, max_length=24)
+    is_msme_vendor: bool = False
+    msme_udyam_no: str | None = Field(default=None, max_length=32)
+    msme_payment_terms_days: int | None = Field(default=None, ge=1, le=45)
 
     @model_validator(mode="after")
     def _validate_non_negative_opening(self) -> "LedgerCreate":
@@ -85,6 +111,15 @@ class LedgerCreate(BaseModel):
             raise ValueError("opening_balance cannot be negative.")
         if self.deductee_type not in ("INDIVIDUAL_HUF", "COMPANY_OTHER"):
             raise ValueError("deductee_type must be INDIVIDUAL_HUF or COMPANY_OTHER.")
+        self.party_phone = _normalize_phone(self.party_phone)
+        self.msme_udyam_no = _normalize_udyam(self.msme_udyam_no)
+        if self.is_msme_vendor:
+            if self.msme_payment_terms_days is None:
+                self.msme_payment_terms_days = 45
+        else:
+            self.msme_payment_terms_days = None
+            if self.msme_udyam_no is not None:
+                raise ValueError("msme_udyam_no requires is_msme_vendor=True.")
         return self
 
 
@@ -108,6 +143,10 @@ class LedgerRead(BaseModel):
     deductee_type: str = "COMPANY_OTHER"
     default_tds_section_id: int | None = None
     credit_days: int
+    party_phone: str | None = None
+    is_msme_vendor: bool = False
+    msme_udyam_no: str | None = None
+    msme_payment_terms_days: int | None = None
     is_system_ledger: bool
     is_active: bool
 
@@ -121,6 +160,10 @@ class LedgerUpdate(BaseModel):
     deductee_type: str | None = Field(default=None, max_length=20)
     default_tds_section_id: int | None = None
     credit_days: int | None = Field(default=None, ge=0, le=3650)
+    party_phone: str | None = Field(default=None, max_length=24)
+    is_msme_vendor: bool | None = None
+    msme_udyam_no: str | None = Field(default=None, max_length=32)
+    msme_payment_terms_days: int | None = Field(default=None, ge=1, le=45)
     is_active: bool | None = None
     edit_reason: str | None = Field(default=None, max_length=255)
 
@@ -131,6 +174,10 @@ class LedgerUpdate(BaseModel):
             "COMPANY_OTHER",
         ):
             raise ValueError("deductee_type must be INDIVIDUAL_HUF or COMPANY_OTHER.")
+        if self.party_phone is not None:
+            self.party_phone = _normalize_phone(self.party_phone)
+        if self.msme_udyam_no is not None:
+            self.msme_udyam_no = _normalize_udyam(self.msme_udyam_no)
         return self
 
 
@@ -419,3 +466,42 @@ class BalanceSheetReportRead(BaseModel):
     total_liabilities_and_equity: MoneyStr
     difference: MoneyStr
     is_balanced: bool
+
+
+class BatchRecategorizeRequest(BaseModel):
+    voucher_ids: list[int] = Field(min_length=1)
+    from_ledger_id: int = Field(ge=1)
+    to_ledger_id: int = Field(ge=1)
+    edit_reason: str = Field(min_length=3, max_length=300)
+    skip_locked: bool = False
+
+    @model_validator(mode="after")
+    def _validate_batch(self) -> "BatchRecategorizeRequest":
+        deduped = list(dict.fromkeys(self.voucher_ids))
+        if not deduped or any(vid < 1 for vid in deduped):
+            raise ValueError("voucher_ids must contain positive voucher IDs.")
+        self.voucher_ids = deduped
+        if self.from_ledger_id == self.to_ledger_id:
+            raise ValueError("from_ledger_id and to_ledger_id must differ.")
+        reason = self.edit_reason.strip()
+        if len(reason) < 3:
+            raise ValueError("edit_reason must be at least 3 non-whitespace characters.")
+        self.edit_reason = reason
+        return self
+
+
+class BatchRecategorizeBlockedItem(BaseModel):
+    voucher_id: int
+    voucher_number: str
+    reason_code: str
+    message: str
+
+
+class BatchRecategorizeResponse(BaseModel):
+    updated_count: int
+    updated_voucher_ids: list[int]
+    skipped_count: int
+    skipped: list[BatchRecategorizeBlockedItem]
+    from_ledger_name: str
+    to_ledger_name: str
+    audit_events_written: int

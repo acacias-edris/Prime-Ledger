@@ -35,6 +35,8 @@ import {
   useDashboardKPIs,
   useDayBook,
 } from '../../hooks/useAccounting'
+import { useWorkspacePersona } from '../../hooks/useWorkspacePersona'
+import { OwnerPocketBrief } from './OwnerPocketBrief'
 import { Badge, StatusIndicator, type BadgeVariant } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
@@ -112,6 +114,7 @@ export function FinancialCommandPage({
   onNavigateReport,
   onNotify,
 }: FinancialCommandPageProps) {
+  const { persona, setPersona } = useWorkspacePersona()
   const [activeFilter, setActiveFilter] = useState<VoucherFilter>('ALL')
   const [density, setDensity] = useState<TableDensity>('comfortable')
 
@@ -160,7 +163,7 @@ export function FinancialCommandPage({
       {
         accessorKey: 'voucher_date',
         header: 'Date',
-        meta: { align: 'left', width: '76px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', minWidth: '88px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
           return (
@@ -179,7 +182,7 @@ export function FinancialCommandPage({
       {
         accessorKey: 'voucher_number',
         header: 'Voucher No.',
-        meta: { align: 'left', mono: true, width: '176px' } satisfies LedgerColumnMeta,
+        meta: { align: 'left', mono: true, minWidth: '188px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
           const ver = row.original.version_seq ?? 1
@@ -219,12 +222,12 @@ export function FinancialCommandPage({
           const v = row.original
           const cancelled = v.status === 'CANCELLED'
           return (
-            <div className="min-w-0">
+            <div className="min-w-0 max-w-[240px]">
               <div className="flex items-center justify-between gap-2">
                 <p
                   title={v.particulars}
                   className={cn(
-                    'truncate text-[14px] font-medium leading-snug text-primary-text',
+                    'block max-w-[240px] truncate overflow-hidden text-[14px] font-medium leading-snug text-primary-text',
                     cancelled && 'line-through text-disabled-text',
                   )}
                 >
@@ -243,7 +246,7 @@ export function FinancialCommandPage({
               {density === 'comfortable' ? (
                 <p
                   title={v.narration}
-                  className="mt-0.5 truncate text-[12.5px] font-normal leading-tight text-muted-text"
+                  className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[12.5px] font-normal leading-tight text-muted-text"
                 >
                   {v.narration}
                 </p>
@@ -256,7 +259,7 @@ export function FinancialCommandPage({
         id: 'register_debit',
         header: 'Debit (₹)',
         accessorFn: (row) => getRegisterDisplaySides(row).debit,
-        meta: { align: 'right', mono: true, width: '124px' } satisfies LedgerColumnMeta,
+        meta: { align: 'right', mono: true, minWidth: '132px' } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
           const cancelled = row.original.status === 'CANCELLED'
           const formatted = formatBookAmountCell(
@@ -284,7 +287,7 @@ export function FinancialCommandPage({
         meta: {
           align: 'right',
           mono: true,
-          width: '124px',
+          minWidth: '132px',
           dividerLeft: true,
         } satisfies LedgerColumnMeta,
         cell: ({ row }) => {
@@ -314,6 +317,20 @@ export function FinancialCommandPage({
   const kpis = kpisQuery.data
   const postedFilteredCount = filteredVouchers.filter((v) => v.status === 'POSTED').length
   const excludedCount = filteredVouchers.length - postedFilteredCount
+
+  if (persona === 'OWNER') {
+    return (
+      <OwnerPocketBrief
+        onOpenCleanupRadar={() => onNavigateReport('cleanup-radar')}
+        onOpenNewInvoice={() => onOpenVoucher('SALES')}
+        onOpenNewVoucher={() => onOpenVoucher('PAYMENT')}
+        onOpenAutomation={() => onNavigateReport('automation')}
+        onOpenInventory={() => onNavigateReport('inventory')}
+        onSwitchAccountant={() => setPersona('ACCOUNTANT')}
+        onNotify={onNotify}
+      />
+    )
+  }
 
   return (
     <div className="space-y-4 md:space-y-6">

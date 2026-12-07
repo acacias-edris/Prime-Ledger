@@ -113,7 +113,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'month_label',
         header: 'Month',
         accessorKey: 'month_label',
-        meta: { minWidth: '112px' },
+        meta: { minWidth: '128px' },
         cell: (ctx) => (
           <div>
             <div className="font-medium text-primary-text">{ctx.row.original.month_label}</div>
@@ -127,7 +127,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'books_outward_tax',
         header: 'Books Tax',
         accessorKey: 'books_outward_tax',
-        meta: { minWidth: '118px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => (
           <span className="code-mono num-tabular text-primary-text">
             {formatCurrency(ctx.row.original.books_outward_tax)}
@@ -138,7 +138,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'gstr1_tax',
         header: 'GSTR-1 Tax',
         accessorKey: 'gstr1_tax',
-        meta: { minWidth: '132px', align: 'right', mono: true },
+        meta: { minWidth: '148px', align: 'right', mono: true },
         cell: (ctx) => {
           const st = filingStatusBadge(ctx.row.original.gstr1_status)
           return (
@@ -155,7 +155,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'gstr3b_outward_tax',
         header: '3B Outward',
         accessorKey: 'gstr3b_outward_tax',
-        meta: { minWidth: '118px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => (
           <span className="code-mono num-tabular text-primary-text">
             {formatCurrency(ctx.row.original.gstr3b_outward_tax)}
@@ -166,7 +166,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'diff_1_vs_3b_tax',
         header: '1 vs 3B (DRC-01B)',
         accessorKey: 'diff_1_vs_3b_tax',
-        meta: { minWidth: '140px', align: 'right', mono: true, dividerLeft: true },
+        meta: { minWidth: '156px', align: 'right', mono: true, dividerLeft: true },
         cell: (ctx) => {
           const row = ctx.row.original
           return (
@@ -195,7 +195,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'books_itc_total',
         header: 'Books ITC',
         accessorKey: 'books_itc_total',
-        meta: { minWidth: '118px', align: 'right', mono: true, dividerLeft: true },
+        meta: { minWidth: '136px', align: 'right', mono: true, dividerLeft: true },
         cell: (ctx) => (
           <span className="code-mono num-tabular text-primary-text">
             {formatCurrency(ctx.row.original.books_itc_total)}
@@ -206,7 +206,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'gstr2b_itc_total',
         header: 'GSTR-2B ITC',
         accessorKey: 'gstr2b_itc_total',
-        meta: { minWidth: '118px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => (
           <span className="code-mono num-tabular text-primary-text">
             {formatCurrency(ctx.row.original.gstr2b_itc_total)}
@@ -217,9 +217,9 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'gstr2a_itc_total',
         header: 'GSTR-2A ITC',
         accessorKey: 'gstr2a_itc_total',
-        meta: { minWidth: '118px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => (
-          <span className="code-mono num-tabular text-secondary-text">
+          <span className="code-mono num-tabular text-muted-text">
             {formatCurrency(ctx.row.original.gstr2a_itc_total)}
           </span>
         ),
@@ -228,7 +228,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'gstr3b_itc_total',
         header: '3B Claimed',
         accessorKey: 'gstr3b_itc_total',
-        meta: { minWidth: '118px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => (
           <span className="code-mono num-tabular text-primary-text">
             {formatCurrency(ctx.row.original.gstr3b_itc_total)}
@@ -239,7 +239,7 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
         id: 'diff_3b_vs_2b_itc',
         header: '3B vs 2B (DRC-01C)',
         accessorKey: 'diff_3b_vs_2b_itc',
-        meta: { minWidth: '142px', align: 'right', mono: true, dividerLeft: true },
+        meta: { minWidth: '156px', align: 'right', mono: true, dividerLeft: true },
         cell: (ctx) => {
           const row = ctx.row.original
           return (
@@ -360,38 +360,38 @@ export function YtdGstReconTab({ defaultPeriod, onNotify }: YtdGstReconTabProps)
   }
 
   const ytdTotalsRow = data ? (
-    <tr className="border-t-2 border-border-strong font-semibold text-primary-text">
-      <td className="sticky left-0 z-[var(--z-sticky)] px-3 py-2.5 text-[12px] uppercase tracking-wide text-secondary-text">
+    <tr className="font-semibold text-primary-text">
+      <td className="sticky left-0 z-20 bg-row-group sticky-first-col border-t-2 border-border-strong px-3.5 py-2.5 text-[12px] uppercase tracking-wide text-muted-text whitespace-nowrap">
         YTD Total ({data.fiscal_year_label})
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.books_outward_tax)}
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.gstr1_tax)}
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.gstr3b_outward_tax)}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.diff_1_vs_3b_tax)}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.books_itc_total)}
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.gstr2b_itc_total)}
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.gstr2a_itc_total)}
       </td>
-      <td className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.gstr3b_itc_total)}
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.ytd_totals.diff_3b_vs_2b_itc)}
       </td>
-      <td className="px-3 py-2.5 text-center text-[12px]">
+      <td className="grand-total-num-cell px-3.5 py-2.5 text-center text-[12px] whitespace-nowrap">
         {data.late_filing_2a_only.length}
       </td>
     </tr>

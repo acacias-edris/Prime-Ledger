@@ -1,43 +1,45 @@
-# CURRENT_TASK.md — Milestone 7A (Domestic India Edition)
+# CURRENT_TASK.md — Milestone 7B (Domestic India Edition)
 
-**Milestone:** 7A — CompuGST-Grade 12-Month YTD GST Reconciliation (GSTR-1/3B/2B/2A + DRC-01B/01C), Auto GSTR-9/9C Builder, Multi-Company CA Compliance Board, Tally `F8` Columnar Register & Universal `Ctrl+E` Configurable Excel (`openpyxl`) Export Engine
+**Milestone:** 7B — No-Macro Bulk Import Studio, Unlimited Batch Recategorize, Pre-Close Cleanup Radar, Proactive ITC & MSME 43B(h) Shields (`wa.me` Chaser), Visual GST Invoice Studio (Offline UPI QR), Dual-Persona Workspace & `390px` Owner Pocket Brief
 
 **Execution Agent:** Gemini 4 Hydrogen (Google Antigravity — New Worktree Mode)
 
-**Target Stack:** FastAPI 0.165.0 · Pydantic v2.14+ · SQLAlchemy 2.1+ Async · Alembic 1.20.1 (`render_as_batch=True`) · `openpyxl` · Vite 6.4 · React 19.3 · Tailwind CSS v4.3.5 · TanStack Table v9
+**Target Stack:** FastAPI 0.165.0 · Pydantic v2.14+ · SQLAlchemy 2.1+ Async · Alembic 1.20.1 (`render_as_batch=True`) · `openpyxl` · Vite 6.4 · React 19.3 · Tailwind CSS v4.3.5 · TanStack Table v9 · `qrcode`
 
 ---
 
-## 0. Scope Lock, Pre-Flight Inspection & Non-Negotiable Invariants
+## 0. Scope Lock, Pre-Flight Inspection & File Manifest
 
 ### Mandatory Pre-Flight Read List (Read Before Editing Any File)
 
-Inspect these existing repository files first so every import, field name, enum, and UI primitive matches the live codebase verbatim:
+Inspect these existing repository files first so every import, field name, enum, trigger, and UI primitive matches the live codebase verbatim:
 
 * `AGENTS.md`, `DESIGN_SYSTEM.md`, `TASK_STATE.md`
 * `backend/app/core/database.py`, `backend/app/core/money.py`, `backend/app/core/tenancy.py`
-* `backend/app/models/__init__.py`, `backend/app/models/company.py`, `backend/app/models/ledger.py`, `backend/app/models/invoicing.py`, `backend/app/models/tax_compliance.py`, `backend/app/models/audit.py`
-* `backend/alembic/env.py` and the latest migration file under `backend/alembic/versions/`
+* `backend/app/models/__init__.py`, `backend/app/models/company.py`, `backend/app/models/ledger.py`, `backend/app/models/invoicing.py`, `backend/app/models/inventory.py`, `backend/app/models/banking.py`, `backend/app/models/tax_compliance.py`, `backend/app/models/audit.py`
+* `backend/alembic/env.py` and the latest Alembic migrations under `backend/alembic/versions/` (specifically inspect the SQLite V2 voucher/audit trigger definitions before implementing batch recategorization)
 * `backend/app/modules/banking/parser.py` (`sanitize_csv_cell`)
 * `backend/app/modules/audit/service.py` (`record_audit_event`)
-* `backend/app/modules/ledger/service.py` (Trial Balance, Profit & Loss, Balance Sheet, Ledger Statement, Day Book, `_get_company`, `_acquire_company_write_lock`)
-* `backend/app/modules/tax_india/` (`router.py`, `schemas.py`, `validators.py`, `gstr1_service.py`, `gstr2b_service.py`, `gstr3b_service.py`, `tds_service.py`)
+* `backend/app/modules/core/` (`router.py`, `schemas.py`, `service.py`)
+* `backend/app/modules/ledger/` (`router.py`, `schemas.py`, `service.py`, `exceptions.py`)
+* `backend/app/modules/tax_india/` (`validators.py`, `uqc_master.py`, `gstr2b_service.py`, `router.py`, `schemas.py`)
+* `backend/app/modules/reporting/` (`router.py`, `schemas.py`, `service.py`, `excel_exporter.py`)
 * `backend/app/main.py` and `backend/app/seed/dummy_company.py`
-* `frontend/src/lib/api.ts`, `frontend/src/hooks/useKeymap.ts`, `frontend/src/hooks/useIndiaTax.ts`, `frontend/src/hooks/useAccounting.ts`
-* `frontend/src/components/layout/AppShell.tsx`, `frontend/src/components/ui/CommandPalette.tsx`, `frontend/src/components/ui/DataTable.tsx`, `frontend/src/components/ui/Drawer.tsx`
-* `frontend/src/features/accounting/` (`ChartOfAccountsView.tsx`, `DayBookView.tsx`, `LedgerStatementView.tsx`, `TrialBalanceView.tsx`, `ProfitLossView.tsx`, `BalanceSheetView.tsx`)
-* `frontend/src/features/vouchers/InvoiceListPage.tsx` and `frontend/src/features/tax/ComplianceHubPage.tsx`
+* `frontend/src/lib/api.ts`, `frontend/src/lib/format.ts`, `frontend/src/lib/gstUqc.ts`, `frontend/src/hooks/useKeymap.ts`, `frontend/src/hooks/useIndiaTax.ts`, `frontend/src/hooks/useAccounting.ts`
+* `frontend/src/components/layout/AppShell.tsx`, `frontend/src/components/ui/CommandPalette.tsx`, `frontend/src/components/ui/DataTable.tsx`, `frontend/src/components/ui/Drawer.tsx`, `frontend/src/components/ui/LedgerCombobox.tsx`, `frontend/src/components/ui/UqcCombobox.tsx`
+* `frontend/src/features/accounting/` (`DayBookView.tsx`, `CreateLedgerDrawer.tsx`, `LedgerStatementView.tsx`, `XRayDrawer.tsx`)
+* `frontend/src/features/vouchers/` (`InvoiceBuilderPage.tsx`, `TaxInvoicePrintView.tsx`, `QuickVoucherDrawer.tsx`)
+* `frontend/src/features/tax/Gstr2bImsTab.tsx`, `frontend/src/features/dashboard/FinancialCommandPage.tsx`, `frontend/src/App.tsx`
 
 
 
 ### Strict Engineering & Domestic Scope Guardrails
 
-* **Domestic India Lock:** Strictly `INR`, `INDIAN_LAKH` Lakh/Crore grouping, `Apr–Mar` Fiscal Years, and India GST/TDS/MCA compliance only. Zero Forex/multi-currency, zero US/UK tax, zero Plaid.
-* **Zero Floating-Point Money:** All backend arithmetic MUST use `decimal.Decimal` quantized via `quantize_money` (`ROUND_HALF_UP` to `0.0001`). Pydantic v2 response schemas serialize all monetary fields as exact 4-dp decimal strings. The SOLE permitted conversion to `float` is at final `openpyxl` worksheet cell assignment (`cell.value = float(val)`).
-* **Zero Heavy Dependencies:** Use `openpyxl` (already pinned in `backend/requirements.txt`) and Python stdlib (`csv`, `io`, `json`, `re`) only. Do NOT install Pandas, WeasyPrint, or Playwright.
-* **Tenant Continuity:** Every single-company read/write endpoint MUST resolve `company_id` via `Depends(get_active_company_id)` (`X-Company-Id` header) and filter every SQL query by `company_id`.
-* **Constraint Naming & SQLite Trigger Safety:** Every `CheckConstraint`, `UniqueConstraint`, and `Index` MUST carry an explicit `name="..."`. Keep the Alembic migration strictly additive (two new tables only) so existing SQLite `audit_logs` immutability triggers remain intact.
-* **Design System Lock:** Use ONLY semantic CSS variables from `DESIGN_SYSTEM.md` (`tokens.css` / `index.css`). Zero raw hex colors in TSX/CSS, zero `forwardRef` (React 19.3 ref-as-prop), `lucide-react` icons only, tabular right-aligned numbers (`--font-num` / `--font-mono`), and never convey status by color alone.
+* **Domestic India Lock:** Strictly `INR`, `INDIAN_LAKH` Indian Lakh/Crore formatting, `Apr–Mar` Fiscal Years, and India GST/TDS/MCA compliance only. Zero Forex, zero US/UK tax, zero Plaid.
+* **Zero Floating-Point Money:** All backend arithmetic MUST use `decimal.Decimal` quantized via `quantize_money` (`0.0001`, `ROUND_HALF_UP`). Pydantic v2 response schemas serialize all monetary amounts as exact 4-dp decimal strings. Never use Python `float` for money or rate math.
+* **Tenant Isolation & Audit Atomicity:** Every endpoint resolves `company_id` via `Depends(get_active_company_id)` (`X-Company-Id`). Every financial mutation writes tamper-evident `audit_logs` rows inside the same transaction.
+* **Named Constraints & SQLite Trigger Safety:** Every `CheckConstraint`, `UniqueConstraint`, and `Index` MUST have an explicit `name="..."`. The Alembic migration MUST ONLY alter `ledgers` and `companies` and create `import_mapping_presets` — NEVER alter `vouchers`, `voucher_lines`, or `audit_logs` so existing SQLite append-only and `version_seq` triggers remain completely intact.
+* **Frontend Design System & Runtime Lock:** Use ONLY semantic CSS variables from `DESIGN_SYSTEM.md` (zero raw hex colors in TSX/CSS), React 19.3 (zero `forwardRef`), TanStack Table v9 (`useTable` + static `tableFeatures({...})` + `<table.FlexRender />`), `lucide-react` icons, and client-side `qrcode` (already installed in `frontend/package.json`) for UPI SVG QR generation. Never convey status by color alone.
 
 
 
@@ -45,387 +47,416 @@ Inspect these existing repository files first so every import, field name, enum,
 
 | Action | Path | Responsibility |
 | --- | --- | --- |
-| Create | `backend/app/models/gst_recon.py` | `GstPortalSnapshot` and `Gstr2aRecord` ORM models + named constraints |
-| Modify | `backend/app/models/__init__.py`, `backend/alembic/env.py` | Export and register new models for Alembic autogenerate |
-| Create | `backend/alembic/versions/<rev>_m7a_gst_recon_tables.py` | Batch-safe migration creating `gst_portal_snapshots` & `gstr2a_records` |
-| Create | `backend/app/modules/tax_india/ytd_recon_service.py` | Portal snapshot upserts, GSTR-2A importer, 12-month YTD recon, DRC-01B/01C, Portal Ledger Mirror, CA Compliance Board |
-| Create | `backend/app/modules/tax_india/gstr9_service.py` | Auto GSTR-9 (Tables 4–9, 17) + GSTR-9C (Tables 5, 9, 12) + 3-sheet `.xlsx` builder |
-| Modify | `backend/app/modules/tax_india/schemas.py`, `router.py` | Pydantic v2 contracts and REST endpoints for YTD Recon, GSTR-9/9C, and CA Board |
-| Create | `backend/app/modules/reporting/__init__.py` | Reporting package initializer |
-| Create | `backend/app/modules/reporting/excel_exporter.py` | Shared zero-pandas `openpyxl` workbook engine + companion CSV exporter |
-| Create | `backend/app/modules/reporting/schemas.py` | Columnar Register, Universal Export, and Multi-Ledger Audit Pack Pydantic schemas |
-| Create | `backend/app/modules/reporting/service.py` | `F8` Columnar pivot engine, 7-report universal export adapters, Multi-Ledger Audit Pack builder |
-| Create | `backend/app/modules/reporting/router.py` | `/api/v1/reports/columnar-register`, `/export`, `/audit-pack-xlsx` |
-| Modify | `backend/app/main.py` | Mount `reporting_router` |
-| Create | `backend/tests/test_m7a_ytd_gst_and_excel_reporting.py` | Full async pytest suite with exact `Decimal` and `openpyxl` assertions |
-| Create | `frontend/src/api/reporting.ts` | Typed reporting/export API client + binary blob download helper |
-| Create | `frontend/src/hooks/useReporting.ts` | TanStack Query v5 hooks for Columnar Register, Universal Export, and Audit Pack |
-| Modify | `frontend/src/hooks/useIndiaTax.ts` | Add hooks for YTD Recon, Portal Snapshot, GSTR-2A import, GSTR-9/9C, CA Compliance Board |
-| Create | `frontend/src/components/reporting/ExportConfigDrawer.tsx` | Universal `Ctrl+E` configurable export drawer with 3 saved presets + `localStorage` memory |
-| Create | `frontend/src/features/reports/ColumnarRegisterView.tsx` | Live Tally `F8` pivoted TanStack Table v9 view + toggle bar + sticky totals |
-| Create | `frontend/src/features/tax/YtdGstReconTab.tsx` | 12-Month Apr–Mar matrix, DRC-01B/01C pills, Snapshot/2A upload modals, Late-Filer drawer, Ledger Mirror |
-| Create | `frontend/src/features/tax/Gstr9AnnualTab.tsx` | Live GSTR-9 & GSTR-9C tie-out cards + 1-click `.xlsx` download |
-| Create | `frontend/src/features/tax/CaComplianceBoardTab.tsx` | Multi-company GSTR-1 / IMS / GSTR-3B / TDS / 3-Year Time-Bar board |
-| Modify | `ComplianceHubPage.tsx`, `ChartOfAccountsView.tsx`, `LedgerStatementView.tsx`, `DayBookView.tsx`, `TrialBalanceView.tsx`, `ProfitLossView.tsx`, `BalanceSheetView.tsx`, `InvoiceListPage.tsx`, `AppShell.tsx`, `CommandPalette.tsx`, `useKeymap.ts`, `App.tsx` | Wire 3 new tax tabs, `Ctrl+E` export trigger, `F8` Columnar shortcut, and CoA Audit Pack export button |
+| Modify | `backend/app/models/ledger.py` | Add `party_phone`, `is_msme_vendor`, `msme_udyam_no`, `msme_payment_terms_days` + named CHECK constraint |
+| Modify | `backend/app/models/company.py` | Add `invoice_template_json` (`Text`, nullable) |
+| Create | `backend/app/models/imports.py` | `ImportMappingPreset` (`import_mapping_presets`) ORM model + named constraints |
+| Modify | `backend/app/models/__init__.py`, `backend/alembic/env.py` | Export and register `ImportMappingPreset` |
+| Create | `backend/alembic/versions/<rev>_m7b_imports_msme_invoice_studio.py` | Batch-safe migration for `ledgers`, `companies`, and `import_mapping_presets` |
+| Modify | `backend/app/modules/ledger/` (`schemas.py`, `service.py`, `router.py`) | Expose MSME/phone fields on Ledger DTOs + `POST /api/v1/vouchers/batch-recategorize` |
+| Create | `backend/app/modules/imports/` (`__init__.py`, `parser.py`, `schemas.py`, `service.py`, `router.py`) | No-macro `.csv`/`.xlsx` bulk import presets, dry-run validator, and atomic commit engine |
+| Create | `backend/app/modules/reporting/health_service.py` | 7-check Pre-Close Cleanup Radar diagnostic engine |
+| Modify | `backend/app/modules/reporting/` (`schemas.py`, `router.py`) | Mount `GET /api/v1/reports/health-check` |
+| Create | `backend/app/modules/tax_india/vendor_grade_service.py` | Vendor GST Filing Reliability Grades (`A`/`B`/`C`/`HOLD_RISK`) |
+| Modify | `backend/app/modules/tax_india/` (`schemas.py`, `router.py`) | Mount `GET /api/v1/tax/india/vendor-grades` |
+| Modify | `backend/app/modules/core/` (`schemas.py`, `service.py`, `router.py`) | `GET / PUT /api/v1/companies/current/invoice-template` with strict logo & UPI VPA validation |
+| Modify | `backend/app/main.py` | Mount `imports_router` |
+| Create | `backend/tests/test_m7b_imports_health_and_ux_moat.py` | Full async pytest suite covering all 5 required verification scenarios |
+| Create | `frontend/src/lib/chaser.ts` | Zero-cost `wa.me` & `mailto:` chaser message/URL builders + UPI deep-link formatter |
+| Create | `frontend/src/api/imports.ts`, `frontend/src/hooks/useImports.ts` | Bulk Import Studio & Batch Recategorize API wrappers + TanStack Query hooks |
+| Create | `frontend/src/hooks/useWorkspacePersona.ts` | Persistent `ACCOUNTANT` / `OWNER` persona context (`localStorage`) |
+| Create | `frontend/src/components/ui/VendorGradeBadge.tsx` | Accessible Grade (`A`/`B`/`C`/`Hold Risk`) pill with icon + semantic token |
+| Create | `frontend/src/components/layout/HoldAltOverlay.tsx` | 450ms guided Hold-`Alt` desktop shortcut discovery overlay |
+| Create | `frontend/src/features/imports/BulkImportPage.tsx` | Drag-drop column mapper, preset manager, dry-run TanStack Table v9 preview, atomic commit |
+| Create | `frontend/src/features/reports/CleanupRadarView.tsx` | 7-check severity-grouped Cleanup Radar with `XRayDrawer` & ledger drill-down |
+| Create | `frontend/src/features/settings/InvoiceStudioView.tsx` | Live side-by-side Visual GST Invoice customizer + UPI QR preview |
+| Create | `frontend/src/features/dashboard/OwnerPocketBrief.tsx` | Dedicated `390px` mobile-first Owner Pocket Brief dashboard |
+| Modify | `CreateLedgerDrawer.tsx`, `DayBookView.tsx`, `Gstr2bImsTab.tsx`, `InvoiceBuilderPage.tsx`, `QuickVoucherDrawer.tsx`, `TaxInvoicePrintView.tsx`, `AppShell.tsx`, `CommandPalette.tsx`, `FinancialCommandPage.tsx`, `App.tsx`, `useIndiaTax.ts`, `reporting.ts` | Wire MSME/phone inputs, batch recategorize bar, vendor grades + chasers, UPI QR print view, Accountant/Owner toggle, Hold-`Alt`, and Pocket Brief |
 
 ---
 
-## 1. Database Models & Alembic Migration (`backend/app/models/gst_recon.py`)
+## 1. Database Models & Lightweight Alembic Migration
 
-Reuse `Base` (`app.core.database`), `MoneyNumeric18_4` and `ZERO` (`app.core.money`), and UTC helper `_utc_now()` matching `backend/app/models/tax_compliance.py`.
+Reuse `Base` (`app.core.database`), `MoneyNumeric18_4` / `ZERO` (`app.core.money`), and `_utc_now()` matching existing models.
 
-### 1.1 `GstPortalSnapshot` (`__tablename__ = "gst_portal_snapshots"`)
+### 1.1 Extend `Ledger` (`backend/app/models/ledger.py`)
 
-Define `StrEnum` classes `GstPortalSnapshotType` (`GSTR1_FILED`, `GSTR3B_FILED`, `PORTAL_LEDGER`) and `GstFilingStatus` (`PENDING`, `IN_PROGRESS`, `FILED`).
+Add 4 nullable/safe-default columns to `Ledger` without breaking existing rows:
+
+| Column | SQLAlchemy Type | Constraints / Default | Notes |
+| --- | --- | --- | --- |
+| `party_phone` | `Mapped[str | None]` | `String(24)`, `nullable=True` | WhatsApp/phone digits for zero-cost `wa.me` chasers |
+| `is_msme_vendor` | `Mapped[bool]` | `Boolean`, `nullable=False`, `default=False`, `server_default="0"` | Flags Micro/Small Enterprise suppliers covered by Sec 43B(h) |
+| `msme_udyam_no` | `Mapped[str | None]` | `String(32)`, `nullable=True` | Uppercase Udyam Registration No. (e.g., `UDYAM-UP-00-0000001`) |
+| `msme_payment_terms_days` | `Mapped[int | None]` | `SmallInteger`, `nullable=True` | Written payment term cap (1..45 days per Income Tax Act Sec 43B(h)) |
+
+* **Named CheckConstraint on `ledgers.__table_args__`:**
+* `CheckConstraint("msme_payment_terms_days IS NULL OR (msme_payment_terms_days >= 1 AND msme_payment_terms_days <= 45)", name="ck_ledgers_msme_payment_terms_43bh")`
+
+
+
+### 1.2 Extend `Company` (`backend/app/models/company.py`)
+
+Add 1 nullable column to `Company`:
+
+* `invoice_template_json: Mapped[str | None] = mapped_column(Text, nullable=True)` — stores serialized JSON validated by `InvoiceTemplateConfig` (layout, header style, bank details, UPI VPA/payee, logo data URL `<= 150 KB`, signatory title, and column toggles).
+
+### 1.3 Create `ImportMappingPreset` (`backend/app/models/imports.py`)
+
+Define `ImportTarget(StrEnum)` with values `LEDGERS`, `ITEMS`, `VOUCHERS`.
 
 | Column | SQLAlchemy Type | Constraints / Default | Notes |
 | --- | --- | --- | --- |
 | `id` | `Mapped[int]` | `primary_key=True` | Surrogate PK |
 | `company_id` | `Mapped[int]` | `ForeignKey("companies.id", ondelete="RESTRICT")`, `nullable=False`, `index=True` | Tenant boundary |
-| `fiscal_year_id` | `Mapped[int]` | `ForeignKey("fiscal_years.id", ondelete="RESTRICT")`, `nullable=False`, `index=True` | Links snapshot to Apr–Mar FY |
-| `period_mmyyyy` | `Mapped[str]` | `String(6)`, `nullable=False` | GSTN period `MMYYYY` (e.g. `"102026"`) |
-| `snapshot_type` | `Mapped[str]` | `String(24)`, `nullable=False` | `GSTR1_FILED`, `GSTR3B_FILED`, or `PORTAL_LEDGER` |
-| `filing_status` | `Mapped[str]` | `String(16)`, `nullable=False`, `default="PENDING"` | `PENDING`, `IN_PROGRESS`, or `FILED` |
-| `filing_date` | `Mapped[date | None]` | `Date`, `nullable=True` | Portal filing date |
-| `arn` | `Mapped[str | None]` | `String(32)`, `nullable=True` | GSTN Acknowledgement Reference Number |
-| `outward_taxable` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Total outward taxable value |
-| `outward_igst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Outward IGST |
-| `outward_cgst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Outward CGST |
-| `outward_sgst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Outward SGST |
-| `outward_cess` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Outward Compensation Cess |
-| `itc_igst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | GSTR-3B Table 4 net ITC IGST |
-| `itc_cgst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | GSTR-3B Table 4 net ITC CGST |
-| `itc_sgst` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | GSTR-3B Table 4 net ITC SGST |
-| `itc_cess` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | GSTR-3B Table 4 net ITC Cess |
-| `cash_ledger_balance` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Electronic Cash Ledger balance (`PORTAL_LEDGER`) |
-| `credit_ledger_balance` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Electronic Credit Ledger balance (`PORTAL_LEDGER`) |
-| `liability_ledger_balance` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Electronic Liability Register balance (`PORTAL_LEDGER`) |
-| `raw_json` | `Mapped[str | None]` | `Text`, `nullable=True` | Raw uploaded GSTN JSON payload for audit traceability |
-| `updated_at` | `Mapped[datetime]` | `DateTime(timezone=True)`, `nullable=False`, `default=_utc_now`, `onupdate=_utc_now` | UTC last-updated timestamp |
+| `name` | `Mapped[str]` | `String(120)`, `nullable=False` | User-friendly preset name (e.g., `"Tally Ledger Export"`) |
+| `import_target` | `Mapped[str]` | `String(16)`, `nullable=False` | `'LEDGERS'`, `'ITEMS'`, or `'VOUCHERS'` |
+| `column_map_json` | `Mapped[str]` | `Text`, `nullable=False` | JSON mapping `{canonical_field: source_column_header}` |
+| `created_at` | `Mapped[datetime]` | `DateTime(timezone=True)`, `nullable=False`, `default=_utc_now` | UTC creation timestamp |
 
-**Named Constraints & Indexes on `gst_portal_snapshots`:**
+* **Named Constraints & Indexes on `import_mapping_presets`:**
+* `UniqueConstraint("company_id", "import_target", "name", name="uq_import_preset_company_name")`
+* `CheckConstraint("import_target IN ('LEDGERS','ITEMS','VOUCHERS')", name="ck_import_preset_target")`
+* `Index("ix_import_presets_company_target", "company_id", "import_target")`
 
-* `UniqueConstraint("company_id", "period_mmyyyy", "snapshot_type", name="uq_gst_portal_snap_key")`
-* `CheckConstraint("snapshot_type IN ('GSTR1_FILED','GSTR3B_FILED','PORTAL_LEDGER')", name="ck_gst_portal_snap_type")`
-* `CheckConstraint("filing_status IN ('PENDING','IN_PROGRESS','FILED')", name="ck_gst_portal_snap_status")`
-* `CheckConstraint("length(period_mmyyyy) = 6", name="ck_gst_portal_snap_period_len")`
-* `Index("ix_gst_portal_snap_company_fy_period", "company_id", "fiscal_year_id", "period_mmyyyy")`
 
-### 1.2 `Gstr2aRecord` (`__tablename__ = "gstr2a_records"`)
 
-| Column | SQLAlchemy Type | Constraints / Default | Notes |
+### 1.4 Registration, Alembic Migration & Ledger DTO Updates
+
+1. Export `ImportMappingPreset` and `ImportTarget` in `backend/app/models/__init__.py` and verify `backend/alembic/env.py` imports `app.models`.
+2. Run `alembic revision --autogenerate -m "m7b_imports_msme_invoice_studio"`. Inspect the generated revision before applying:
+* Uses `batch_alter_table("ledgers")` for the 4 new columns + `ck_ledgers_msme_payment_terms_43bh`.
+* Uses `batch_alter_table("companies")` for `invoice_template_json`.
+* Creates `import_mapping_presets` and its index/constraints.
+* **Zero operations on `vouchers`, `voucher_lines`, or `audit_logs**` so all existing SQLite immutability and `version_seq` triggers stay untouched.
+
+
+
+
+3. Update `LedgerCreate`, `LedgerUpdate`, and `LedgerRead` (`backend/app/modules/ledger/schemas.py`), `create_ledger`/`update_ledger` (`service.py`), and `CreateLedgerDrawer.tsx`:
+* Expose optional `party_phone` (strip spaces/punctuation on normalize, allow up to 24 chars), `is_msme_vendor` (bool), `msme_udyam_no` (if provided, strip/upper and validate `^UDYAM-[A-Z]{2}-\d{2}-\d{7}$` with HTTP `422` on invalid format), and `msme_payment_terms_days` (`1..45`, default `45` if `is_msme_vendor=True` and omitted, or `None` if `is_msme_vendor=False`).
+* In `CreateLedgerDrawer.tsx`, show a compact **"MSME Vendor (Sec 43B(h))"** toggle when creating/editing Sundry Creditors (or any party ledger), revealing `Udyam No.` and `Payment Terms (1–45 days)` inputs plus `WhatsApp / Phone`.
+
+
+
+---
+
+## 2. No-Macro Bulk Import Studio & Unlimited Batch Recategorize
+
+### 2.1 Bulk Import Pipeline (`backend/app/modules/imports/`)
+
+Create package `backend/app/modules/imports/` (`__init__.py`, `parser.py`, `schemas.py`, `service.py`, `router.py`) and mount `imports_router` in `backend/app/main.py`.
+
+#### File Parsing & Security Guard (`parser.py`)
+
+* **Size Cap:** `MAX_IMPORT_BYTES = 5 * 1024 * 1024` (5 MB). Read upload stream incrementally up to `MAX_IMPORT_BYTES + 1`; if exceeded, raise HTTP `413 Payload Too Large` immediately (memory-safe on 8 GB RAM).
+
+
+* **Supported Formats:**
+* `.csv`: Decode UTF-8 with BOM (`utf-8-sig`, fallback `cp1252`), parse with stdlib `csv.reader`, skip completely blank rows.
+* `.xlsx`: Open via `openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)` (first sheet), normalize `Decimal` / `date` / `str` values cleanly without float precision drift (convert Excel numbers via `Decimal(str(val))`), close workbook explicitly. Reject legacy binary `.xls` or `.xlsm` with HTTP `415 Unsupported Media Type` explaining to save as `.xlsx` or `.csv`.
+
+
+* **Row Ceiling Safety:** Trim leading/trailing whitespace on headers and string cells; sanitize untrusted cell values when exporting error reports via `sanitize_csv_cell`.
+
+#### Preset CRUD Endpoints
+
+* `GET /api/v1/imports/presets?import_target=LEDGERS|ITEMS|VOUCHERS`: List tenant-scoped presets ordered by `name ASC`.
+* `POST /api/v1/imports/presets`: Create/save preset (`name`, `import_target`, `column_map: dict[str, str]`); reject duplicate `(company_id, import_target, name)` with HTTP `409`.
+* `DELETE /api/v1/imports/presets/{preset_id}`: Delete tenant-verified preset (HTTP `404` if missing/foreign tenant).
+
+#### Dry-Run Validation Endpoint (`POST /api/v1/imports/dry-run`)
+
+* **Request (`multipart/form-data`):** `file: UploadFile`, `import_target: ImportTarget`, `column_map_json: str` (JSON object `{canonical_field: source_header}` — if empty `{}` or omitted, run deterministic auto-header matcher using alias tables and return the detected `suggested_column_map`), `auto_create_masters: bool = False`.
+* **Zero DB Writes:** Strictly read-only queries against `company_id`'s existing `AccountGroup`, `Ledger`, `UnitOfMeasure`, `Item`, and `FiscalYear` tables.
+* **Target-Specific Validation Rules:**
+1. **`LEDGERS`** (canonical fields: `name*`, `group_name*`, `code`, `opening_balance`, `opening_dr_cr`, `party_gstin`, `party_state_code`, `party_phone`, `credit_days`, `is_msme_vendor`, `msme_udyam_no`, `msme_payment_terms_days`):
+* Verify `group_name` matches an existing `AccountGroup` (case-insensitive by name or code).
+* Validate `party_gstin` using existing Mod-36 checksum validator from `app.modules.tax_india.validators` (invalid checksum → `ERROR`); auto-derive `party_state_code = gstin[:2]` if blank.
+* Validate `opening_balance >= 0` (exact `Decimal`), `opening_dr_cr in ("DR", "CR")`, `msme_payment_terms_days` in `1..45`, and `msme_udyam_no` regex if provided.
+* Detect duplicate `name` or `code` against DB or earlier rows in the same file (`ERROR`).
+
+
+2. **`ITEMS`** (canonical fields: `name*`, `sku*`, `item_type`, `hsn_sac_code`, `uqc_code*`, `gst_rate`, `sale_price`, `purchase_price`, `reorder_level`, `valuation_method`):
+* Validate `uqc_code` strictly against `VALID_GST_UQC_CODES` (`app.modules.tax_india.uqc_master`), auto-enforcing `NA` when `item_type == "SERVICE"` or `hsn_sac_code` starts with `"99"`.
+
+
+* Validate `gst_rate` in `{0, 0.1, 0.25, 1, 1.5, 3, 5, 12, 18, 28}` (exact `Decimal`) and non-negative prices/reorder levels.
+* Detect duplicate `sku` against DB or within file (`ERROR`); collect missing `UnitOfMeasure` rows for valid UQCs into `missing_items_units[]` if auto-create is enabled.
+
+
+3. **`VOUCHERS`** (supports **two** clean layouts detected from `column_map`):
+* *Grouped Multi-Line Layout:* `voucher_group*`, `voucher_date*`, `voucher_type*`, `ledger_name*`, `debit_amount`, `credit_amount`, `reference_no`, `narration`. Group rows by `voucher_group`; verify each group has `>= 2` lines, mutually exclusive Dr/Cr (`> 0`), exact `SUM(debit_amount) == SUM(credit_amount)` (`0.0000` tolerance), and `voucher_date` falls inside an open/unlocked `FiscalYear`.
+* *Simple 2-Leg Layout:* `voucher_date*`, `voucher_type*`, `debit_ledger*`, `credit_ledger*`, `amount*` (`> 0`), `reference_no`, `narration`. Synthesize balanced 2-line voucher per row.
+* **Missing Masters Handling:** If a referenced `ledger_name` does not exist in `company_id`, add it to `missing_ledgers[]` (with inferred default group: `Sundry Debtors` for Sales debit, `Sundry Creditors` for Purchase credit, `Indirect Expenses` for Payment/Journal debits, `Direct Incomes`/`Indirect Incomes` for Receipt credits). When `auto_create_masters=True`, mark row as `WARNING` (`"Ledger '<name>' will be auto-created"`); when `auto_create_masters=False`, mark row as `ERROR` (`"Unknown ledger '<name>'"`).
+
+
+
+
+* **Dry-Run Response (`BulkImportDryRunResponse`):** `import_target`, `headers: list[str]`, `suggested_column_map: dict[str, str]`, `total_rows`, `valid_count`, `warning_count`, `error_count`, `can_commit: bool` (`error_count == 0 and total_rows > 0`), `missing_ledgers: list[MissingMasterPreview]`, `missing_items: list[MissingMasterPreview]`, `rows: list[BulkImportRowPreview]` (each with `row_number`, `status: 'VALID'|'WARNING'|'ERROR'`, `parsed_data`, `errors: list[CellValidationIssue]`, `warnings: list[str]`).
+
+#### Atomic Commit Endpoint (`POST /api/v1/imports/commit`)
+
+* **Request (`multipart/form-data`):** Identical inputs (`file`, `import_target`, `column_map_json`, `auto_create_masters: bool = False`).
+* **Strict Atomic Guarantee:**
+1. Re-run the full validation pipeline inside `begin_write_transaction(db)` + `_acquire_company_write_lock(db, company.id)`.
+2. If `error_count > 0` or `total_rows == 0`, abort immediately and raise HTTP `422 Unprocessable Entity` with structured `details` (`error_count`, first 25 failing rows) — zero DB rows written.
+3. If `auto_create_masters=True`, create all `missing_ledgers` (with fresh sequential codes) and/or missing `UnitOfMeasure` records inside the same transaction first.
+4. Insert target entities:
+* `LEDGERS`: create ledgers via `ledger_service.create_ledger(..., commit=False)` (or equivalent internal helper with audit).
+* `ITEMS`: create items via `inventory_service.create_item(..., commit=False)`.
+* `VOUCHERS`: create each balanced voucher via `ledger_service.create_voucher(..., commit=False)` so auto-numbering, `before_flush` double-entry checks, FY lock guards, and per-voucher `VOUCHER` `audit_logs` rows execute identically to manual entry.
+
+
+5. Record one summary `record_audit_event(entity_type="BULK_IMPORT", entity_id=0, entity_ref=f"{import_target}:{file_name}", action_type="CREATE", after_snapshot={"created_count": ..., "auto_created_masters": ...})`.
+6. `await db.commit()` and return `BulkImportCommitResponse` (`import_target`, `created_count`, `auto_created_ledgers_count`, `auto_created_items_count`, `created_ids`, `audit_log_id`).
+
+
+
+### 2.2 Unlimited Context-Rich Batch Recategorize (`POST /api/v1/vouchers/batch-recategorize`)
+
+Implement in `backend/app/modules/ledger/` (`schemas.py`, `service.py`, `router.py`).
+
+#### Pydantic Contract
+
+* **`BatchRecategorizeRequest`:**
+* `voucher_ids: list[int]` (`min_length=1`, deduplicated preserving order — **NO 25-row cap**)
+* `from_ledger_id: int`
+* `to_ledger_id: int` (validator: `from_ledger_id != to_ledger_id`, else HTTP `422`)
+* `edit_reason: str` (stripped `min_length=3`, `max_length=300`)
+* `skip_locked: bool = False` (default `False` = strict atomic rejection on any locked/blocked voucher)
+
+
+* **`BatchRecategorizeResponse`:**
+* `updated_count: int`, `updated_voucher_ids: list[int]`, `skipped_count: int`, `skipped: list[BatchRecategorizeBlockedItem]`, `from_ledger_name: str`, `to_ledger_name: str`, `audit_events_written: int`.
+
+
+
+#### Safety Locks & Atomic Execution Algorithm
+
+Inside `begin_write_transaction(db)` + `_acquire_company_write_lock(db, company.id)`:
+
+1. Verify both `from_ledger_id` and `to_ledger_id` exist, are active, and belong to `company_id` (HTTP `404` if missing/foreign tenant).
+2. Batch-load all requested `Voucher` rows (`where(Voucher.company_id == company.id, Voucher.id.in_(unique_ids))`) with `selectinload(Voucher.lines)` and `selectinload(Voucher.fiscal_year)`. If `len(vouchers) != len(unique_ids)`, raise HTTP `404` (`VOUCHER_NOT_FOUND`).
+3. Batch-query external lock tables in 2 SQL calls (zero N+1):
+* `invoice_backed_voucher_ids`: `Invoice.voucher_id` where `company_id == company.id` and `voucher_id.in_(unique_ids)`.
+* `reconciled_voucher_ids`: distinct `VoucherLine.voucher_id` joined to `BankMatchAllocation` (inspect exact table/model name in `backend/app/models/banking.py`) where `voucher_id.in_(unique_ids)`.
+
+
+4. Evaluate **all 4 safety locks** on every voucher:
+* **Lock 1 — Locked/Closed Fiscal Year:** `fy.is_closed or fy.is_locked or (fy.lock_date is not None and v.voucher_date <= fy.lock_date)` → code `LOCKED_FISCAL_YEAR`.
+* **Lock 2 — Cancelled Voucher:** `v.status == VoucherStatus.CANCELLED.value` → code `CANCELLED_VOUCHER`.
+* **Lock 3 — Invoice-Backed Voucher:** `v.id in invoice_backed_voucher_ids` → code `INVOICE_BACKED_VOUCHER` (must edit via audited Invoice Editor so GST/FIFO stay in sync).
+* **Lock 4 — BRS-Reconciled Voucher:** `v.id in reconciled_voucher_ids` → code `BRS_RECONCILED_VOUCHER` (unmatch in Banking Workbench first).
+
+
+5. If any voucher fails a safety lock and `not payload.skip_locked`, roll back and raise `AccountingError(..., status_code=409, error_code=first_block_code, details={"blocked_vouchers": [...]})` (zero partial mutations!).
+6. For each eligible voucher containing at least one line with `line.ledger_id == from_ledger_id`:
+* Capture `before_snapshot` (including `version_seq` and serialized `lines`).
+* Swap `line.ledger_id = to_ledger_id` on matching line(s) — keeping `debit_amount` and `credit_amount` untouched so `SUM(Dr) == SUM(Cr)` holds strictly.
+* Increment `v.version_seq += 1` and update `v.updated_at = _utc_now()` (explicitly satisfying the SQLite V2 `version_seq` trigger).
+* Flush and call `record_audit_event(db, company_id=company.id, entity_type="VOUCHER", entity_id=v.id, entity_ref=v.voucher_number, action_type="UPDATE", reason=payload.edit_reason, before_snapshot=before_snapshot, after_snapshot=after_snapshot)`.
+
+
+7. `await db.commit()`.
+
+---
+
+## 3. Pre-Close Cleanup Radar, Vendor ITC Grades & Invoice Template API
+
+### 3.1 Pre-Close Cleanup Radar (`backend/app/modules/reporting/health_service.py`)
+
+Mount `GET /api/v1/reports/health-check` on `backend/app/modules/reporting/router.py` (tenant-scoped via `get_active_company_id`).
+
+* **Query Params:** `from_date: date | None = None`, `to_date: date | None = None` (default to active FY `start_date`..`end_date`), `as_of_date: date | None = None` (defaults to `to_date` when explicitly supplied, else `date.today()` — used as `ref_date` for aging/cliff calculations so tests are 100% deterministic).
+* **Invoice Normalization Helper (`normalize_bill_ref(raw: str) -> str`):**
+* Shared helper for `DUPLICATE_VENDOR_BILLS` so `"INV-0042"` and `"INV/42"` normalize to the EXACT same key `"INV42"`:
+1. Uppercase and split on non-alphanumeric characters (`re.findall(r"[A-Z]+|\d+", raw.upper())`).
+2. For each purely numeric token, strip leading zeros (`tok.lstrip("0") or "0"`).
+3. Join all tokens with `""` (`"INV-0042"` → `["INV", "0042"]` → `"INV42"`; `"INV/42"` → `["INV", "42"]` → `"INV42"`).
+
+
+
+
+
+#### Exact Specification of All 7 Deterministic SQL Diagnostics
+
+| # | `code` | Default Severity | Exact Detection Rule & `impact_amount` |
 | --- | --- | --- | --- |
-| `id` | `Mapped[int]` | `primary_key=True` | Surrogate PK |
-| `company_id` | `Mapped[int]` | `ForeignKey("companies.id", ondelete="RESTRICT")`, `nullable=False`, `index=True` | Tenant boundary |
-| `period_mmyyyy` | `Mapped[str]` | `String(6)`, `nullable=False` | Return period `MMYYYY` |
-| `supplier_gstin` | `Mapped[str]` | `String(15)`, `nullable=False` | Uppercase 15-char supplier GSTIN (`ctin`) |
-| `supplier_name` | `Mapped[str | None]` | `String(160)`, `nullable=True` | Supplier trade/legal name (`trdnm` / `cname`) |
-| `invoice_number` | `Mapped[str]` | `String(64)`, `nullable=False` | Raw supplier invoice number (`inum`) |
-| `normalized_invoice_no` | `Mapped[str]` | `String(64)`, `nullable=False` | Normalized token for 2A-vs-2B matching |
-| `invoice_date` | `Mapped[date]` | `Date`, `nullable=False` | Supplier invoice date (`idt`) |
-| `taxable_value` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Sum of `txval` across rate items |
-| `igst_amount` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Sum of `iamt` |
-| `cgst_amount` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Sum of `camt` |
-| `sgst_amount` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Sum of `samt` |
-| `cess_amount` | `Mapped[Decimal]` | `MoneyNumeric18_4`, `nullable=False`, `default=ZERO` | Sum of `csamt` |
-| `counterparty_filing_status` | `Mapped[str]` | `String(8)`, `nullable=False`, `default="Y"` | `'Y'` or `'N'` (`cfs` / `cfs3b`) |
-| `gstr1_filing_date` | `Mapped[date | None]` | `Date`, `nullable=True` | Counterparty GSTR-1 filing date (`fldtr1`) |
-| `imported_at` | `Mapped[datetime]` | `DateTime(timezone=True)`, `nullable=False`, `default=_utc_now` | UTC import timestamp |
+| 1 | `NEGATIVE_CASH_OR_BANK` | `CRITICAL` | Compute closing balances via `get_trial_balance(..., to_date=to_date)` for ledgers under Cash (`GRP-CASH`) and Bank (`GRP-BANK`, excluding Bank OD/CC liability groups). Flag any ledger with `closing_side == "CR"` and `closing_balance > ZERO`. `impact_amount` = sum of abnormal Cr balances. |
+| 2 | `UNCLEARED_SUSPENSE` | `CRITICAL` | From the same Trial Balance, select any ledger whose ledger name or group name contains `"suspense"`, `"clearing"`, or `"opening balance diff"` (case-insensitive) with `closing_balance > ZERO`. `impact_amount` = sum of uncleared balances. |
+| 3 | `DUPLICATE_VENDOR_BILLS` | `CRITICAL` | Query `POSTED` `Invoice` rows where `invoice_type == "PURCHASE"` and `invoice_date` in `[from_date, to_date]`. Group by `(upper(party_gstin) or f"LDG:{party_ledger_id}", normalize_bill_ref(supplier_invoice_no or invoice_number))`. Flag every group with `len(invoices) >= 2`. `impact_amount` = sum of duplicate `grand_total` values (excluding the first original bill per group). |
+| 4 | `EXPENSE_OUTLIER_3X` | `WARNING` | Let `window_days = (to_date - from_date).days`, `prior_end = from_date - timedelta(days=1)`, `prior_start = prior_end - timedelta(days=window_days)`. Sum net Debit movement (`SUM(dr - cr)`) per `EXPENSE` ledger in `[from_date, to_date]` (`curr`) and `[prior_start, prior_end]` (`prev`). Flag every ledger where `prev > ZERO` and `curr > quantize_money(prev * Decimal("3.0000"))`. `impact_amount` = sum of `(curr - prev)` excess spend. |
+| 5 | `RULE_37_180_DAY_CLIFF` | `CRITICAL` if any bill `>= 180` days or Sec 16(4) `<= 30` days away, else `WARNING` | Query `POSTED` `PURCHASE` invoices with `is_itc_eligible == True` and `tax_total > ZERO` where `invoice_date <= ref_date`. Determine unpaid balance per invoice (subtract settled/allocated payment amounts from `grand_total`; inspect `BillAllocation` / `Invoice.payment_status` in codebase). Flag unpaid invoices (`unpaid > ZERO`) where `(ref_date - invoice_date).days >= 150`. **Sec 16(4) Addendum:** Also check prior-FY purchase invoices with `tax_total > ZERO` whose `Gstr2bRecord` is missing/unmatched where `ref_date <= date(prior_fy.end_date.year, 11, 30)` and emit a countdown item (`days_to_nov_30`). `impact_amount` = sum of ITC (`tax_total`) at reversal/lapse risk. |
+| 6 | `MSME_43BH_45_DAY_CLIFF` | `CRITICAL` if any bill `days_aged > limit_days`, else `WARNING` | Query `POSTED` `PURCHASE` invoices where `party_ledger.is_msme_vendor == True` and `unpaid_amount > ZERO`. Compute `limit_days = min(party_ledger.msme_payment_terms_days or 45, 45)` and `days_aged = (ref_date - invoice_date).days`. Flag every invoice with `days_aged >= 30` (`WARNING` if `30 <= days_aged <= limit_days`, `CRITICAL` if `days_aged > limit_days`). Include `msme_udyam_no` and `party_phone` in each drill-down record. `impact_amount` = sum of unpaid `grand_total` at Sec 43B(h) disallowance risk. |
+| 7 | `UNRECONCILED_BANK_ITEMS` | `WARNING` | Query `BankStatementLine` joined to `BankAccount` for `company_id` where `status IN ("UNRECONCILED", "PARTIAL")` and `(ref_date - txn_date).days > 15`. `impact_amount` = sum of `abs(deposit_amount - withdrawal_amount)` (or remaining unmatched amount). |
 
-**Named Constraints & Indexes on `gstr2a_records`:**
+* **Response Schema (`CleanupRadarResponse`):** `company_id`, `from_date`, `to_date`, `as_of_date`, `summary` (`critical_count`, `warning_count`, `info_count`, `passed_checks`, `total_checks: 7`), `checks: list[HealthCheckItemRead]` (always returns all 7 checks in deterministic order so passed checks show clean `"0 issues"` green badges in the UI, each with `code`, `severity`, `status: 'PASS'|'FLAGGED'`, `title`, `description`, `count`, `impact_amount`, `drilldown_records: list[HealthDrilldownRecord]`).
 
-* `UniqueConstraint("company_id", "period_mmyyyy", "supplier_gstin", "normalized_invoice_no", name="uq_gstr2a_key")`
-* `CheckConstraint("counterparty_filing_status IN ('Y','N')", name="ck_gstr2a_cf_status")`
-* `CheckConstraint("length(period_mmyyyy) = 6", name="ck_gstr2a_period_len")`
-* `Index("ix_gstr2a_company_period_gstin", "company_id", "period_mmyyyy", "supplier_gstin")`
+### 3.2 Vendor GST Filing Reliability Grades (`GET /api/v1/tax/india/vendor-grades`)
 
-### 1.3 Registration & Migration Rules
+Implement in `backend/app/modules/tax_india/vendor_grade_service.py` and mount on `backend/app/modules/tax_india/router.py`.
 
-1. Import and export `GstPortalSnapshot`, `GstPortalSnapshotType`, `GstFilingStatus`, and `Gstr2aRecord` in `backend/app/models/__init__.py`.
-2. Ensure `backend/alembic/env.py` imports `app.models` (including `gst_recon`) so `Base.metadata` discovers both tables.
-3. Generate migration via `alembic revision --autogenerate -m "m7a_gst_recon_tables"`. Manually inspect the generated script to verify:
-* Only `create_table("gst_portal_snapshots", ...)` and `create_table("gstr2a_records", ...)` plus their indexes exist.
-* Zero unintended diffs on `audit_logs`, `vouchers`, or existing tables, preserving all SQLite append-only triggers.
-* Clean `downgrade()` drops both tables in reverse order.
+* **Query Params:** Optional `fiscal_year_id: int | None = None` (defaults to all posted purchase history in active FY or full company history when omitted).
+* **Scoring Algorithm (Exact `Decimal`):**
+1. Load all `POSTED` `PURCHASE` invoices for `company_id` where `tax_total > ZERO` (with `party_ledger`), plus all `Gstr2bRecord` rows for `company_id` matching those invoices or supplier GSTINs.
+2. Group purchase invoices by `party_ledger_id`. For each invoice, inspect linked `Gstr2bRecord` (via `matched_invoice_id` or `(supplier_gstin, normalized_invoice_no)`):
+* `EXACT_MATCH` → increment `exact_matches`.
+* `VALUE_MISMATCH` → increment `mismatched_bills`, add `abs(variance_amount)` to `gst_at_risk`, add to `missing_invoices[]` with `issue_type="VALUE_MISMATCH"`.
+* No matching `Gstr2bRecord` OR `recon_status == "MISSING_IN_2B"` OR `ims_action == "R"` → increment `missing_in_2b_count`, add `inv.tax_total` to `gst_at_risk`, add to `missing_invoices[]` with `issue_type="MISSING_IN_2B"`.
 
 
+3. Compute `match_rate = quantize_money((Decimal(exact_matches) / Decimal(total_bills)) * Decimal("100"))` (when `total_bills > 0`).
+4. **Deterministic Grade Assignment:**
+* `HOLD_RISK`: `missing_in_2b_count >= 2` OR `match_rate < Decimal("60.0000")`
+* `A`: `match_rate >= Decimal("95.0000")`
+* `B`: `Decimal("80.0000") <= match_rate < Decimal("95.0000")`
+* `C`: `Decimal("60.0000") <= match_rate < Decimal("80.0000")`
+
+
+
+
+* **Response Schema (`VendorGradesResponse`):** `company_id`, `total_vendors_scored`, `total_gst_at_risk`, `vendors: list[VendorGradeRead]` (ordered by `gst_at_risk DESC`, `match_rate ASC`), where each item exposes `vendor_ledger_id`, `vendor_name`, `vendor_gstin`, `party_phone`, `is_msme_vendor`, `msme_udyam_no`, `grade`, `match_rate`, `total_bills`, `exact_matches`, `mismatched_bills`, `missing_in_2b_count`, `gst_at_risk`, `missing_invoices: list[VendorRiskInvoiceRead]`.
+
+### 3.3 Visual Invoice Template Config API (`GET / PUT /api/v1/companies/current/invoice-template`)
+
+Implement in `backend/app/modules/core/` (`schemas.py`, `service.py`, `router.py`), scoped strictly by `Depends(get_active_company_id)`.
+
+#### Pydantic Contract (`InvoiceTemplateConfig`)
+
+* `layout: Literal["CLASSIC_GST", "CLEAN_MODERN", "COMPACT_SERVICE"] = "CLASSIC_GST"`
+* `header_style: Literal["MONOCHROME", "SUBTLE_SLATE", "CLASSIC_BORDERED"] = "MONOCHROME"`
+* `bank_name: str | None = Field(default=None, max_length=120)`
+* `bank_ifsc: str | None = Field(default=None, max_length=16)` (if non-empty, uppercase and validate `^[A-Z]{4}0[A-Z0-9]{6}$`)
+* `bank_account_masked: str | None = Field(default=None, max_length=32)`
+* `bank_branch: str | None = Field(default=None, max_length=120)`
+* `upi_vpa: str | None = Field(default=None, max_length=320)` — validator: if non-empty, strip and match `^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$`, else raise `ValueError` (HTTP `422`).
+* `upi_payee_name: str | None = Field(default=None, max_length=120)`
+* `logo_data_url: str | None = None` — strict security & size validator:
+* Must match `^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$` (disallow raw `image/svg+xml` script vectors or non-image URIs).
+* Validate valid base64 decode AND both encoded string length and decoded byte size `<= 153600` (150 KB). Reject violations with HTTP `422`.
+
+
+* `signatory_title: str = Field(default="Authorised Signatory", max_length=80)`
+* `terms_and_conditions: str | None = Field(default=None, max_length=1000)`
+* Visibility toggles: `show_hsn: bool = True`, `show_uqc: bool = True`, `show_discount: bool = True`, `show_upi_qr: bool = True`, `show_bank_details: bool = True`, `show_batch_expiry: bool = True`.
+
+#### Persistence & Audit
+
+* `GET /api/v1/companies/current/invoice-template`: Load active company, deserialize `invoice_template_json` into `InvoiceTemplateConfig` (returning defaults if `None`), include `company_id` and `company_legal_name`.
+* `PUT /api/v1/companies/current/invoice-template`: Validate payload, save `model_dump_json()` to `company.invoice_template_json` inside `begin_write_transaction(db)`, and call `record_audit_event(entity_type="COMPANY", entity_id=company.id, entity_ref=company.name, action_type="UPDATE", reason="Updated visual GST invoice template", before_snapshot=..., after_snapshot=...)`.
 
 ---
 
-## 2. 12-Month YTD GST Reconciliation, GSTR-9/9C & CA Compliance Board
+## 4. Frontend UX Moat, Visual Invoice Studio & `390px` Owner Pocket Brief
 
-All services live in `backend/app/modules/tax_india/` and reuse `parse_return_period` (`validators.py`), `Gstr2bRecord` / `TdsDeduction` (`models/tax_compliance.py`), `Invoice` / `InvoiceLine` (`models/invoicing.py`), `Ledger` / `AccountGroup` / `Voucher` (`models/ledger.py`), `record_audit_event` (`modules/audit/service.py`), and `gstr3b_service.py` / `ledger/service.py`.
+### 4.1 Zero-Cost `wa.me` / `mailto:` Chaser & UPI Helper (`frontend/src/lib/chaser.ts`)
 
-### 2.1 Invoice Number Normalization Contract
+Pure TypeScript utilities (zero external API keys, zero raw hex):
 
-Reuse the existing normalizer in `gstr2b_service.py` if already defined; otherwise define a shared helper `normalize_gst_invoice_no(raw: str) -> str` in `validators.py` and apply it identically to both `gstr2a_records.normalized_invoice_no` and `gstr2b_records.invoice_no` during 2A-vs-2B set matching:
+* `normalizeIndianWhatsAppPhone(raw?: string | null): string | null`: Strip non-digits; if 12 digits starting with `91`, keep; if 11 digits starting with `0`, drop leading `0` and prefix `91`; if 10 digits, prefix `91`; else return `null`.
+* `buildUpiDeepLink({ vpa, payeeName, amount2dp, invoiceNumber }): string`: Returns `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(payeeName)}&am=${amount2dp}&cu=INR&tn=${encodeURIComponent(invoiceNumber)}`.
+* `buildGstr2bVendorChaserText({ companyName, vendorName, missingInvoices, totalGstAtRisk }): string`: Crisp, polite Indian business message listing exact invoice numbers, dates, and `₹` GST amount missing/mismatched in GSTR-2B requesting GSTR-1 filing/amendment before the 11th cutoff.
+* `buildOverdueReceivableChaserText({ companyName, partyName, overdueInvoices, totalDue, upiUri? }): string`: Polite payment reminder listing exact overdue invoice numbers, total `₹` balance, and optional UPI payment details.
+* `buildWhatsAppChaserUrl(phone: string | null | undefined, message: string): string`: Returns `[https://wa.me/$](https://wa.me/$){normalized}?text=${encodeURIComponent(message)}` when phone is valid, or `[https://wa.me/?text=$](https://wa.me/?text=$){encodeURIComponent(message)}` fallback so the user can pick a contact in WhatsApp Web/Desktop if phone is blank.
+* `buildMailtoChaserUrl(email: string | undefined, subject: string, body: string): string`.
 
-* Trim whitespace, uppercase, strip `/`, `-`, spaces, and leading zeros on pure-digit tokens (e.g. `"INV/26-27/0042"` → `"INV26270042"`, `"000123"` → `"123"`).
+### 4.2 No-Macro Bulk Import Studio (`frontend/src/features/imports/BulkImportPage.tsx`)
 
-### 2.2 Portal Snapshot & GSTR-2A Importers (`ytd_recon_service.py`)
+* Add `"Bulk Import"` to `AppShell.tsx` navigation and `CommandPalette.tsx` (`Alt+G`).
+* **4-Step Single-Screen Flow:**
+1. **Target & File Dropzone:** Segmented selector (`Ledgers`, `Items`, `Vouchers`) + drag-and-drop `.csv` / `.xlsx` upload card (client-side 5 MB check + inline sample CSV download buttons for all 3 targets).
+2. **Interactive Column Mapper + Presets:** Dropdowns mapping each canonical field (`*` required badge) to uploaded file columns (auto-seeded from `suggested_column_map`), plus Saved Preset selector, **"Save Preset"** inline input, and Delete preset button.
+3. **Live Dry-Run Preview (TanStack Table v9):** `useTable` + static `tableFeatures` + `<table.FlexRender />` rendering every row with semantic icon+text status pills (`CheckCircle2` Valid, `AlertTriangle` Warning, `XCircle` Error + exact cell reasons), filter tabs (`All`, `Errors`, `Warnings`, `Valid`), and a Missing Masters preview banner listing auto-creatable ledgers/items with the **"Auto-Create Missing Masters"** toggle.
+4. **Atomic Commit Bar:** Primary CTA **`Commit N Rows Atomically`** disabled whenever `error_count > 0`; on success displays created count + link to view Day Book / Chart of Accounts / Inventory and invalidates relevant TanStack Query caches.
 
-**Constant:** `MAX_GST_JSON_BYTES = 5 * 1024 * 1024` (5 MB). Reject oversized payloads with HTTP `413 Payload Too Large` before JSON parsing.
 
-#### Endpoint A: `POST /api/v1/tax/india/portal-snapshots/{period}`
 
-* **Auth/Tenant:** `company_id: int = Depends(get_active_company_id)`. Validate `period` via `parse_return_period(period)`.
-* **Dual Input Modes:** Support BOTH:
-1. `application/json` body matching `PortalSnapshotUpsertRequest` (manual summary entry: `snapshot_type`, `filing_status`, `filing_date`, `arn`, `outward_*`, `itc_*`, `cash_ledger_balance`, `credit_ledger_balance`, `liability_ledger_balance`, optional `gstn_json` dict).
-2. `multipart/form-data` upload (`snapshot_type`, optional `filing_status`, `filing_date`, `arn`, and `file: UploadFile` containing GSTN filed GSTR-1 / GSTR-3B / Portal Ledger JSON). Read stream up to `MAX_GST_JSON_BYTES + 1`; if length exceeds `MAX_GST_JSON_BYTES`, raise HTTP `413`.
+### 4.3 Unlimited Batch Recategorize on `DayBookView.tsx`
 
+* Add a leading checkbox column to `DayBookView.tsx` (row checkboxes + select-all checkbox covering **all** currently filtered/loaded rows — zero 25-row cap) with `Shift+Click` range selection support.
+* When `selectedVoucherIds.length > 0`, show a sticky bottom floating bar (`bg-raised`, `border-strong`, `--shadow-md`):
+* Shows **`{N} vouchers selected`** + **`Recategorize Ledger...`** primary button + **`Clear`**.
 
-* **GSTN JSON Extraction Rules:**
-* `GSTR1_FILED`: Sum `txval`, `iamt`, `camt`, `samt`, `csamt` across `b2b[].inv[].itms[].itm_det`, `b2cl[].inv[].itms[].itm_det`, `b2cs[]`, `exp[].inv[].itms[].itm_det`, and `cdnr[].nt[]` / `cdnur[]` (multiply Credit Notes `ntty == "C"` by `-1`, Debit Notes `"D"` by `+1`). Default `filing_status = "FILED"` when parsed from a filed GSTN JSON unless explicitly provided.
-* `GSTR3B_FILED`: Read `sup_details` (`osup_det`, `osup_zero`, `osup_nil_exmp`, `isup_rev`) for outward taxable/taxes; read `itc_elg.itc_avl` minus `itc_elg.itc_rev` (or `itc_net` if present) for `itc_igst`, `itc_cgst`, `itc_sgst`, `itc_cess`.
-* `PORTAL_LEDGER`: Read `cash_ledger_balance` (or `cash_bal.tot_rng_bal`), `credit_ledger_balance` (or `itc_bal.tot_rng_bal`), `liability_ledger_balance` (or `liab_bal.tot_rng_bal`).
 
+* Clicking **`Recategorize Ledger...`** opens a `Drawer` containing:
+* **From Ledger** (`LedgerCombobox`, auto-populated with common ledgers present in the selected vouchers)
+* **To Ledger** (`LedgerCombobox`)
+* **Mandatory MCA Edit Reason** (`<input>` min 3 chars)
+* Optional checkbox: *Skip locked / invoice-backed / reconciled vouchers automatically* (`skip_locked`)
+* On error (`409`), display the exact list of blocked voucher numbers and lock reasons cleanly inside an inline `--status-danger-bg` banner. On success, clear selection, show confirmation toast/banner, and invalidate Day Book / Trial Balance / Ledger Statement queries.
 
-* **Transaction & Audit:** Resolve `fiscal_year_id` by finding the company's `FiscalYear` covering `period_start` (raise HTTP `422` if no matching FY exists). Inside `begin_write_transaction(db)` + `_acquire_company_write_lock(db, company.id)`, upsert by `(company_id, period_mmyyyy, snapshot_type)`, capture `before_snapshot` / `after_snapshot`, and call `record_audit_event(entity_type="GST_PORTAL_SNAPSHOT", entity_id=snap.id, entity_ref=f"{snap.snapshot_type}-{period}", action_type="CREATE"|"UPDATE", ...)`.
-* **Response (`200 OK`):** `GstPortalSnapshotRead` (all money fields serialized as 4-dp `Decimal` strings).
 
-#### Endpoint B: `POST /api/v1/tax/india/gstr2a/{period}/import-json`
 
-* **Input:** Accepts `multipart/form-data` (`file: UploadFile`) OR raw `application/json` body (enforce `MAX_GST_JSON_BYTES` HTTP `413` guard on both).
-* **Parser Logic:** Iterate `b2b` (and `b2ba`, if present) supplier blocks (`ctin`, `trdnm`/`cname`, `cfs`/`cfs3b`, `fldtr1`), and each invoice (`inum`, `idt` supporting `DD-MM-YYYY` and `YYYY-MM-DD`, `itms[].itm_det` summing `txval`, `iamt`, `camt`, `samt`, `csamt` as exact `Decimal`). Normalize `supplier_gstin` (strip/upper) and `normalized_invoice_no`.
-* **Idempotency:** Upsert on `uq_gstr2a_key (company_id, period_mmyyyy, supplier_gstin, normalized_invoice_no)`. On conflict, update taxable/tax amounts, `counterparty_filing_status`, `gstr1_filing_date`, and `imported_at` without duplicating rows.
-* **Response (`200 OK`):** `Gstr2aImportResponse` (`period_mmyyyy`, `imported_count`, `updated_count`, `total_records`, `total_taxable`, `total_igst`, `total_cgst`, `total_sgst`, `total_cess`, `total_tax`).
+### 4.4 Pre-Close Cleanup Radar (`frontend/src/features/reports/CleanupRadarView.tsx`)
 
-### 2.3 12-Month Consolidated YTD GST Matrix (`GET /api/v1/tax/india/ytd-recon`)
+* Add `"Cleanup Radar"` under Reports in `AppShell.tsx` and `CommandPalette.tsx` (`Alt+G`).
+* **Top Bar:** Date Range / FY picker, **`Re-Run Diagnostics`** button, and 3 KPI summary pills (`Critical Issues`, `Warnings`, `Checks Passed / 7`).
+* **7 Severity-Grouped Diagnostic Cards:** Sorted `CRITICAL` → `WARNING` → `PASS`. Each card displays icon (`XCircle` / `AlertTriangle` / `CheckCircle2`), title, issue count, right-aligned tabular `₹` impact amount, and an expandable drill-down table:
+* Clicking any voucher/invoice drill-down row opens the existing **`XRayDrawer`** immediately (glass-box audit inspection).
 
-* **Query Param:** `fiscal_year_id: int | None = None` (defaults to the active company's current/latest `FiscalYear`; HTTP `404` if not found for `company_id`).
-* **Period Generation:** Generate exact ordered list of 12 `MMYYYY` strings from `fy.start_date` (April) through `fy.end_date` (March), e.g., `["042026", "052026", ..., "032027"]`, with human labels (`"Apr 2026"` .. `"Mar 2027"`).
-* **Batched Data Loading (Zero N+1 Queries):**
-1. All `POSTED` `Invoice` rows (with `selectinload(Invoice.lines)`) where `company_id == cid` and `invoice_date` between `fy.start_date` and `fy.end_date`.
-2. All `GstPortalSnapshot` rows where `company_id == cid` and `period_mmyyyy.in_(fy_periods)`.
-3. All `Gstr2bRecord` rows where `company_id == cid` and `return_period.in_(fy_periods)`.
-4. All `Gstr2aRecord` rows where `company_id == cid` and `period_mmyyyy.in_(fy_periods)`.
 
+* Clicking any ledger-only drill-down row (`NEGATIVE_CASH_OR_BANK`, `UNCLEARED_SUSPENSE`, `EXPENSE_OUTLIER_3X`) navigates directly to `LedgerStatementView` for that ledger.
+* `MSME_43BH_45_DAY_CLIFF` and `RULE_37_180_DAY_CLIFF` rows display Udyam No / days aged pill (`e.g. 48d / 45d cap`) and a 1-click **`WhatsApp`** chaser button.
 
-* **Per-Month & YTD Computation Algorithm (Exact `Decimal`):**
-1. **Outward Supply Recon (Books vs. GSTR-1 vs. GSTR-3B):**
-* Classify outward invoices identically to `gstr3b_service.py` (Sales `+1`, Sales Debit Note `+1`, Sales Credit Note `-1`, excluding inward RCM).
 
 
-* `books_outward_taxable`, `books_outward_tax` = sum of `igst + cgst + sgst + cess`.
-* `gstr1_taxable`, `gstr1_tax` from `GSTR1_FILED` snapshot (`ZERO` if absent); `gstr1_status = snap.filing_status` or `"PENDING"`.
-* `gstr3b_outward_taxable`, `gstr3b_outward_tax` from `GSTR3B_FILED` snapshot (`ZERO` if absent); `gstr3b_status = snap.filing_status` or `"PENDING"`.
-* `diff_books_vs_1_tax = quantize_money(books_outward_tax - gstr1_tax)`.
-* `diff_1_vs_3b_tax = quantize_money(gstr1_tax - gstr3b_outward_tax)`.
-* **`drc_01b_risk`**: `True` whenever `gstr1_snap is not None and gstr3b_snap is not None and diff_1_vs_3b_tax > ZERO` (Rule 88C — GSTR-1 liability exceeds GSTR-3B discharged liability).
+### 4.5 Vendor ITC Grade Pills & Chaser Wiring
 
+* Create `frontend/src/components/ui/VendorGradeBadge.tsx` rendering icon + grade label + match rate tooltip using `DESIGN_SYSTEM.md` tokens (`A` → `--status-success`, `B` → `--accent-primary`, `C` → `--status-warning`, `HOLD_RISK` → `--status-danger`).
+* **Surface in 3 Live Workflows:**
+1. **`Gstr2bImsTab.tsx`:** Display `<VendorGradeBadge/>` beside each supplier row + **`WhatsApp Chaser`** (`wa.me` anchor in new tab) and **`Copy Message`** buttons on `MISSING_IN_2B` and `VALUE_MISMATCH` rows.
+2. **`InvoiceBuilderPage.tsx` (`F9` Purchase):** When a vendor is selected, show their live `<VendorGradeBadge/>` (plus MSME 43B(h) badge if `is_msme_vendor`) right beneath the party combobox, highlighting any existing `gst_at_risk` with 1-click chaser trigger.
+3. **`QuickVoucherDrawer.tsx` (`F5` Payment):** When paying a vendor with Grade `C` or `HOLD_RISK`, render a compact inline `--status-warning-bg` / `--status-danger-bg` ITC Shield strip (`"Vendor Grade: HOLD RISK · ₹X GST missing in GSTR-2B"`) with **`WhatsApp Chaser`** and **`Copy`** buttons so the accountant has payment leverage before releasing full GST.
 
-2. **Input Tax Credit Recon (Books Purchase vs. GSTR-2B vs. GSTR-2A vs. GSTR-3B):**
-* `books_itc_total`: Sum eligible ITC on posted `PURCHASE` invoices (lines where `invoice.is_itc_eligible and line.is_itc_eligible`) minus eligible ITC reversed on purchase `DEBIT_NOTE` invoices.
-* `gstr2b_itc_total`: Sum `igst + cgst + sgst + cess` from `gstr2b_records` where `itc_availability == "Y"` and `ims_action != "R"` (multiply `CDNR`/`CDNRA` by `-1`).
-* `gstr2a_itc_total`: Sum `igst + cgst + sgst + cess` from `gstr2a_records`.
-* `gstr3b_itc_total`: Sum `itc_igst + itc_cgst + itc_sgst + itc_cess` from `GSTR3B_FILED` snapshot (`ZERO` if absent).
-* `diff_3b_vs_2b_itc = quantize_money(gstr3b_itc_total - gstr2b_itc_total)`.
-* `diff_books_vs_2b_itc = quantize_money(books_itc_total - gstr2b_itc_total)`.
-* **`drc_01c_risk`**: `True` whenever `gstr3b_snap is not None and diff_3b_vs_2b_itc > ZERO` (Rule 88D — GSTR-3B ITC claimed exceeds GSTR-2B available ITC).
-* **Late-Filing Vendors (`late_filing_2a_only`):** For each month, build `keys_2b = {(r.supplier_gstin.upper(), normalize_gst_invoice_no(r.invoice_no)) for r in recs_2b}`. Every `Gstr2aRecord` whose `(r.supplier_gstin.upper(), r.normalized_invoice_no)` is NOT in `keys_2b` is emitted into `late_filing_2a_only` with `period_mmyyyy`, `supplier_gstin`, `supplier_name`, `invoice_number`, `invoice_date`, `taxable_value`, `total_itc`, `counterparty_filing_status`, `gstr1_filing_date`, and `reason = "Present in GSTR-2A but absent in GSTR-2B (likely filed after 11th cutoff — ITC deferred to next period)"`.
 
 
-3. **Portal Electronic Ledger Mirror (`portal_ledger_mirror`):**
-* Fetch latest `PORTAL_LEDGER` snapshot in the FY (ordered by calendar month desc).
-* Query live GL closing balances as of `fy.end_date` (reusing Trial Balance calculator in `ledger/service.py`) for all ledgers under `GRP-DUTY` (`Duties & Taxes`):
 
 
-* **Electronic Cash Ledger:** Match ledgers whose lowercase name contains `"electronic cash"` or `"gst cash"` (signed asset/credit net).
-* **Electronic Credit Ledger:** Sum net Debit closing balances of Input GST ledgers (`"input igst"`, `"input cgst"`, `"input sgst"`, `"input cess"`).
-* **Electronic Liability Ledger:** Sum net Credit closing balances of Output GST ledgers (`"output igst"`, `"output cgst"`, `"output sgst"`, `"output cess"`, excluding cash ledger).
+### 4.6 Visual GST Invoice Studio (`InvoiceStudioView.tsx`) & `TaxInvoicePrintView.tsx` Upgrade
 
+* **Create `frontend/src/features/settings/InvoiceStudioView.tsx**` (add `"Invoice Studio"` under Settings/Workspace in `AppShell.tsx` and `Alt+G`):
+* Left pane (controls): Layout picker (`CLASSIC_GST`, `CLEAN_MODERN`, `COMPACT_SERVICE`), Header style selector (`MONOCHROME`, `SUBTLE_SLATE`, `CLASSIC_BORDERED`), Logo uploader (`accept="image/png,image/jpeg,image/webp"`, client-side `<= 150 KB` guard + Base64 preview + Clear button), Bank Name / IFSC / Masked Account / Branch inputs, UPI VPA (with live regex check) & Payee Name inputs, Signatory Title, Terms textarea, and visibility toggles (`show_hsn`, `show_uqc`, `show_discount`, `show_upi_qr`, `show_bank_details`, `show_batch_expiry`).
+* Right pane (live preview): Scaled live A4 miniature invoice preview using the exact same layout rules + live client-side SVG UPI QR rendered via `QRCode.toString(upiUri, { type: 'svg', margin: 1, width: 108 })`.
+* Save button calls `PUT /api/v1/companies/current/invoice-template` and invalidates `["invoice-template", activeCompanyId]`.
 
-* Compute `variance = quantize_money(portal_balance - books_gl_balance)` for each of the 3 heads, returning `status`: `"NO_SNAPSHOT"` (if no `PORTAL_LEDGER` snapshot exists), `"MATCHED"` (`variance == ZERO`), or `"VARIANCE"`.
 
+* **Upgrade `frontend/src/features/vouchers/TaxInvoicePrintView.tsx`:**
+* Fetch `useInvoiceTemplate()` (`GET /api/v1/companies/current/invoice-template`). Fallback cleanly to default `CLASSIC_GST` if unconfigured.
+* Respect `layout` density spacing, `header_style` semantic border/fill classes, optional `logo_data_url` beside Seller heading, and column toggles (`show_hsn`, `show_uqc`, `show_discount`, `show_batch_expiry`) while preserving all existing HSN Summary & statutory fields.
 
 
+* When `show_bank_details` is enabled and bank fields exist, render a crisp **Bank Details** block inside the bottom-left footer section.
+* When `show_upi_qr` is enabled, `upi_vpa` is present, `inv.invoice_type === "SALES"`, and `inv.status !== "CANCELLED"`, generate a scannable client-side SVG QR code via `qrcode` encoding `upi://pay?pa={vpa}&pn={payee}&am={grandTotal2dp}&cu=INR&tn={inv.invoice_number}` (`grandTotal2dp` formatted to exact 2 decimal places without commas, e.g., `118000.00`), rendering it cleanly inside a `print-keep-together` box with label `"Scan to Pay via UPI"` + VPA in `--font-mono`. Guarantee 100% crisp `@media print` Light Mode output.
 
-* **Response Schema (`YtdGstReconResponse`):** `company_id`, `company_gstin`, `fiscal_year_id`, `fiscal_year_label`, `months: list[YtdReconMonthRow]` (always length 12), `ytd_totals: YtdReconTotalsRow`, `drc_01b_risk_months: list[str]`, `drc_01c_risk_months: list[str]`, `late_filing_2a_only: list[LateFiler2aItem]`, `portal_ledger_mirror: PortalLedgerMirrorRead`.
 
-### 2.4 Auto GSTR-9 & GSTR-9C Annual Return Builder (`gstr9_service.py`)
 
-#### Endpoints
 
-* `GET /api/v1/tax/india/gstr9?fiscal_year_id=...` → `Gstr9AnnualResponse`
-* `GET /api/v1/tax/india/gstr9/export-xlsx?fiscal_year_id=...` → Binary `.xlsx` (`{company_slug}_gstr9_9c_{fy_slug}.xlsx`)
 
-#### GSTR-9 Calculation Specification (FY Scope)
+### 4.7 Dual-Persona Workspace Toggle, Hold-`Alt` Hints & `390px` Owner Pocket Brief
 
-1. **Table 4 (Outward & RCM Taxable Supplies):**
-* `4A` B2C (outward taxable where customer GSTIN is null/empty), `4B` B2B (outward taxable with valid 15-char customer GSTIN), `4C` Exports with payment of tax (`EXPORT_WPAY`), `4D` SEZ with payment (`SEZ_WPAY`), `4G` Inward supplies liable to RCM (`PURCHASE` with `is_rcm=True`), `4I`/`4J` Outward Credit/Debit Notes (signed net), `4N` Subtotal (`4A + 4B + 4C + 4D + 4G + net CDNR`).
+* **`frontend/src/hooks/useWorkspacePersona.ts`:** React context + hook storing `persona: 'ACCOUNTANT' | 'OWNER'` in `localStorage` (`lp_workspace_persona_v1`, default `'ACCOUNTANT'`).
+* **`AppShell.tsx` Dual-Persona Switcher:**
+* Add a compact segmented toggle **`Accountant` | `Owner**` in the topbar (and inside the mobile slide-over drawer).
+* In **`ACCOUNTANT`** mode: preserve exact Tally navigation labels (`Day Book`, `Chart of Accounts`, `Trial Balance`, `Profit & Loss`, `Balance Sheet`, `Columnar Register`, `Cleanup Radar`, `GST & Tax Hub`, `Bulk Import`, `Invoice Studio`) and persistent `<Kbd>` chips.
+* In **`OWNER`** mode: remap sidebar labels to plain English (`Home Brief`, `Money In` → Sales Invoices, `Money Out` → Purchase Bills, `Who Owes Me` → Aging/Receivables, `Bank & Cash` → Banking, `Taxes & Cash Risks` → Cleanup Radar / Compliance Hub, `Invoice Look` → Invoice Studio, `Import Data` → Bulk Import) while hitting the **exact same backend endpoints** so every balance is 100% identical. Hide dense `<Kbd>` chips by default in Owner mode.
 
 
-2. **Table 5 (Outward Exempt, Nil, Non-GST & Zero-Rated Without Tax):**
-* `5A` Exports without payment (`EXPORT_LUT`), `5B` SEZ without payment (`SEZ_LUT`), `5D`/`5E`/`5F` Nil-rated/Exempt outward lines (`line_rate == ZERO` on non-zero-rated supplies), `5N` Total Annual Turnover per GSTR-9 (`Table 4N taxable - Table 4G RCM taxable + Table 5 subtotal`).
+* **Guided Hold-`Alt` Discovery (`frontend/src/components/layout/HoldAltOverlay.tsx`):**
+* Mount once inside `AppShell.tsx` (desktop `>= 1024px` only).
+* On `keydown` when `e.key === "Alt"` (and no other modifier/key pressed, and focus not inside `input`/`textarea`/`select`), start a `450ms` timer. If `Alt` is still held after `450ms`, reveal a non-blocking floating keycap HUD bar (`--bg-raised`, `--border-strong`, `--shadow-md`, `--z-modal`) showing core shortcuts (`Alt+G` Go To · `Alt+4..9` Vouchers · `Alt+C` New Party · `Alt+Q` Quick Voucher · `Ctrl+E` Export · `F8` Columnar).
+* Cancel timer and hide overlay immediately on any other keydown (so `Alt+G`, `Alt+4..9`, etc. trigger instantaneously without interference), `keyup` of `Alt`, or `window.blur`. Respect `prefers-reduced-motion`.
 
 
-3. **Table 6 (ITC Availed):**
-* `6A`: Sum of `itc_igst/cgst/sgst/cess` from 12-month `GSTR3B_FILED` snapshots. If zero `GSTR3B_FILED` snapshots exist for the FY, fall back to live FY books eligible ITC and set `table_6_source = "BOOKS_FALLBACK"` (otherwise `"GSTR3B_SNAPSHOTS"`).
-* `6B`: Inward non-RCM supplies eligible ITC (from Books Purchase invoices).
-* `6C`/`6D`: Inward RCM eligible ITC (from Books RCM Purchase invoices).
-* `6O`: Total ITC Availed (`6B + 6C + 6D`).
 
 
-4. **Table 7 (ITC Reversed & Ineligible):**
-* `7E`: Section 17(5) blocked credits (from Purchase lines where `not (inv.is_itc_eligible and line.is_itc_eligible)`) + Purchase Debit Note ITC reversals.
-* `7I`: Total Reversals; `7J`: Net ITC Available (`max(ZERO, 6O - 7I)`).
+* **`390px` Owner Pocket Brief (`frontend/src/features/dashboard/OwnerPocketBrief.tsx`):**
+* Inside `FinancialCommandPage.tsx`, when `persona === 'OWNER'` on viewports `< 768px` (and via a subtle `"Pocket Brief"` view toggle on larger screens in Owner mode), render `OwnerPocketBrief` — strictly single-column, zero horizontal overflow at `390px`, every interactive control `>= 44px` tall:
 
 
-5. **Table 8 (GSTR-2B / 2A ITC Comparison):**
-* `8A`: Total FY ITC auto-populated from `gstr2b_records` (`itc_availability == "Y"`, `ims_action != "R"`, CDNR subtracted); also include informational `gstr2a_total_itc`.
-* `8B`: ITC as per Table `6B`.
-* `8C`: ITC on FY inward supplies availed in next FY (defaults to `"0.0000"`).
-* `8D`: Difference `8A - (8B + 8C)`.
-
-
-6. **Table 9 (Tax Paid — Cash vs. ITC):**
-* Per tax head (`IGST`, `CGST`, `SGST`, `Cess`): `tax_payable` (Table 4N total), `paid_through_itc` (sum of `CR` credits on Input GST ledgers inside posted `TAX_SETOFF` vouchers during FY, or fallback to `min(tax_payable, table_7j)` when no setoff vouchers posted), `paid_in_cash` (`max(ZERO, tax_payable - paid_through_itc)`).
-
-
-7. **Table 17 (Outward HSN Summary):**
-* Group all FY outward posted `InvoiceLine` rows by `(hsn_code or "UNCLASSIFIED", uqc or "OTH", combined_gst_rate)`: compute `total_quantity`, `taxable_value`, `igst`, `cgst`, `sgst`, `cess` (Credit Notes subtract, Debit Notes add).
-
-
-
-#### GSTR-9C Reconciliation Specification (Live P&L / GL Tie-Out)
-
-* **Direct Service Reuse:** Call `get_profit_and_loss(db, company_id=company.id, from_date=fy.start_date, to_date=fy.end_date)` (inspect exact function signature and response fields in `backend/app/modules/ledger/service.py`).
-* **Table 5 (Annual Turnover Tie-Out):**
-* `5A` (`audited_turnover_pnl`): Extract total operating revenue from live P&L (specifically Sales Accounts + Direct Incomes matching GST outward supplies; inspect `dummy_company.py` and `ledger/service.py` so seeded Bharat Hardware sales revenue matches `Invoice` outward turnover cleanly to `0.0000` when all sales are invoiced via `Invoice`, and document how direct journal sales vs. invoiced sales surface as `5R` variance!).
-* `5P` (`adjusted_turnover`): Equals `5A` (structured placeholder `adjustments_5b_to_5o = "0.0000"`).
-* `5Q` (`gstr9_turnover`): Equals GSTR-9 `Table 5N`.
-* `5R` (`unreconciled_turnover`): `quantize_money(5P - 5Q)`.
-
-
-* **Table 9 (Rate-Wise Tax Payable Tie-Out):**
-* Group outward `InvoiceLine` tax by slab (`0%`, `5%`, `12%`, `18%`, `28%`, `RCM`) comparing Books Tax Payable (`9P`) vs. GSTR-9 Tax Paid (`9Q`), with `unreconciled_tax = 9P - 9Q`.
-
-
-* **Table 12 (ITC Tie-Out):**
-* `12A` / `12E` (`itc_per_books`): Net eligible ITC booked in FY purchases/GL.
-* `12F` (`itc_per_gstr9`): GSTR-9 Table `7J` Net ITC.
-* `12G` (`unreconciled_itc`): `quantize_money(12E - 12F)`.
-
-
-
-#### Multi-Sheet Excel Export (`GET /api/v1/tax/india/gstr9/export-xlsx`)
-
-Invoke `build_xlsx_workbook` from `excel_exporter.py` with 3 `SheetSpec` worksheets:
-
-1. **`GSTR-9 Summary`** — Section, Description, Taxable Value, IGST, CGST, SGST, Cess, Total Tax (`=SUM()` subtotal/total rows).
-2. **`GSTR-9C Turnover & ITC Recon`** — Table 5 Turnover Tie-Out, Table 9 Rate-Wise Recon, and Table 12 ITC Tie-Out.
-3. **`Table 17 HSN`** — HSN/SAC, UQC, GST Rate %, Total Qty, Taxable Value, IGST, CGST, SGST, Cess with `=SUM()` footer.
-
-### 2.5 Multi-Company CA Compliance Command Board (`GET /api/v1/tax/india/ca-compliance-board`)
-
-* **Query Param:** `period_mmyyyy: str | None = None` (default: previous calendar month relative to `date.today()`, formatted `MMYYYY`).
-* **Company Query:** Load all `Company` rows where `is_active.is_(True)` and `country_code == "IN"`, ordered by `name ASC`.
-* **Mandatory Security Comment in Code:**
-```python
-# TODO(M8-F11): Scope CA Compliance Board companies by current_user memberships
-# once authentication and company_memberships RBAC land in Milestone 8.
-
-```
-
-
-
-
-* **Statutory Due-Date & Status Engine (For Next Month Following `period_mmyyyy`):**
-Let `next_month_y, next_month_m` be the calendar month immediately following `period_mmyyyy`:
-1. **GSTR-1 (Due 11th):** `due = date(next_month_y, next_month_m, 11)`. Check `GstPortalSnapshot(GSTR1_FILED)`: if `FILED` → `FILED`; else if snapshot is `IN_PROGRESS` or posted outward invoices exist for period → `OVERDUE` if `today > due` else `IN_PROGRESS`; else `OVERDUE` if `today > due` else `PENDING`.
-2. **IMS Cutoff (Due 14th):** `due = date(next_month_y, next_month_m, 14)`. Inspect `Gstr2bRecord` for period: if `GSTR3B_FILED` is `FILED` or (records exist and zero records have `ims_action == "NAT"` with `recon_status == "MISSING_IN_BOOKS"`) → `FILED`; else if records exist → `OVERDUE` if `today > due` else `IN_PROGRESS`; else `OVERDUE` if `today > due` else `PENDING`.
-3. **GSTR-3B (Due 20th):** `due = date(next_month_y, next_month_m, 20)`. Check `GstPortalSnapshot(GSTR3B_FILED)`: if `FILED` → `FILED`; else if `TAX_SETOFF` voucher posted for period or snapshot `IN_PROGRESS` → `OVERDUE` if `today > due` else `IN_PROGRESS`; else `OVERDUE` if `today > due` else `PENDING`.
-4. **TDS ITNS 281 Challan (Due 7th; 30th April for March):** If `period_month == 3`, `due = date(next_month_y, 4, 30)`, else `due = date(next_month_y, next_month_m, 7)`. Query active (`is_cancelled == False`) `TdsDeduction` rows in `[period_start, period_end]`: if count is 0 → `FILED` (with `note = "Nil TDS"`), if all rows have non-empty `challan_no` → `FILED`, if partial `challan_no` → `OVERDUE` if `today > due` else `IN_PROGRESS`, else `OVERDUE` if `today > due` else `PENDING`.
-
-
-* **3-Year Statutory Filing Time-Bar Detector (Finance Act 2023):**
-* For each company, inspect the requested period AND any earlier unfiled periods in the company's fiscal years where posted invoices exist without a `FILED` `GSTR1_FILED` or `GSTR3B_FILED` snapshot.
-* Compute `time_bar_date = date(due.year + 3, due.month, min(due.day, 28))` (exact 3-year statutory bar from original due date) and `days_remaining = (time_bar_date - today).days`.
-* Emit `time_bar_alerts: list[TimeBarAlertRead]` for any return where `days_remaining <= 180` (`severity = "TIME_BARRED"` if `days_remaining <= 0` else `"APPROACHING_3YR_BAR"`).
-
-
-* **Response Schema (`CaComplianceBoardResponse`):** `period_mmyyyy`, `as_of_date`, `summary_counts` (`total_companies`, `fully_filed`, `overdue_returns`, `time_bar_warnings`), `companies: list[CaCompanyComplianceRow]` (each carrying `company_id`, `company_name`, `gstin`, `state_code`, `gstr1`, `ims`, `gstr3b`, `tds_281` pillar objects with `status`, `due_date`, `filing_date`, `arn_or_ref`, `days_delta`, plus `time_bar_alerts`).
-
----
-
-## 3. Shared Native Excel Engine (`backend/app/modules/reporting/excel_exporter.py`)
-
-Build one clean, zero-pandas workbook & CSV engine shared across GSTR-9/9C, Columnar Register, Universal `Ctrl+E` Exports, and Multi-Ledger Audit Packs.
-
-### 3.1 Core Data Structures
-
-* `ColumnSpec` (frozen dataclass):
-* `key: str`
-* `header: str`
-* `col_type: Literal["text", "money", "qty", "date", "int", "percent"]`
-* `width_hint: int | None = None`
-* `sum_in_footer: bool = False`
-
-
-* `SheetSpec` (frozen dataclass):
-* `title: str` (sanitized automatically)
-* `report_title: str`
-* `company_name: str`
-* `company_gstin: str | None`
-* `fy_label: str`
-* `period_label: str`
-* `columns: list[ColumnSpec]`
-* `rows: list[dict[str, Any]]`
-* `footer_label: str = "Grand Total"`
-* `use_sum_formulas: bool = True`
-* `explicit_totals: dict[str, Decimal] | None = None` (used only when `use_sum_formulas=False`, e.g., Balance Sheet or non-additive ratios)
-* `freeze_col: str = "B"` (freezes header + first column via `ws.freeze_panes = f"{freeze_col}6"`)
-* `row_hyperlinks: dict[int, tuple[str, str]] | None = None` (maps 0-based row index → `(column_key, internal_excel_target)` e.g., `#'Sales A_c'!A1`)
-* `back_link_sheet: str | None = None` (adds `"← Back to Index"` hyperlink in Row 3 right-most cell for Audit Pack child tabs)
-
-
-
-### 3.2 Mandatory Excel Accounting & Security Rules
-
-1. **Number Format Constants:**
-* `INDIAN_MONEY_FORMAT = "#,##,##0.00"`
-* `QTY_FORMAT = "#,##0.000"`
-* `PERCENT_FORMAT = "0.00%"`
-* `DATE_FORMAT = "DD-MMM-YYYY"`
-
-
-2. **Real Numeric Cells Only:**
-* For `col_type == "money"`: convert `Decimal` (or decimal string) via `quantize_money(val)` then assign `cell.value = float(dec_val)` and `cell.number_format = INDIAN_MONEY_FORMAT`. Never assign a formatted string like `"₹12,000.00"`.
-* For `col_type == "qty"`: assign `float(quantize_money(val))` with `QTY_FORMAT`.
-* For `col_type == "int"`: assign `int(val)` with `"#,##0"`.
-* For `col_type == "date"`: assign native Python `date` object with `DATE_FORMAT`.
-
-
-3. **Excel Formula-Injection Neutralization:**
-* For EVERY `col_type == "text"` cell (and letterhead metadata), pass value through `sanitize_csv_cell(val, is_numeric=False)` imported from `app.modules.banking.parser` BEFORE assigning `cell.value`. Any string starting with `=`, `+`, `-`, `@`, `|`, `\t`, `\r`, or `\n` is prefixed with `'` so Excel/LibreOffice never executes formulas from untrusted narrations or party names.
-
-
-
-
-4. **LedgerPrime Swiss-Precision Letterhead & Borders:**
-* Row 1: `company_name` (Bold 13pt `#0F172A`), merged across `A1:{last_col}1`.
-* Row 2: `GSTIN: {gstin or 'Unregistered'}  |  {fy_label}  |  Period: {period_label}` (9.5pt `#475569`), merged across `A2:{last_col}2`.
-* Row 3: `report_title` (Bold 11pt `#0F4C81`), merged across `A3:{last_col}3` (or leaving last col free for `back_link_sheet`).
-* Row 4: Blank spacer row (`height = 6`).
-* Row 5: Column Headers — Bold 10pt `#0F172A`, fill `#F1F5F9`, thin bottom border `#94A3B8`, `wrap_text=True`, right-aligned for numeric columns and left-aligned for text/date columns.
-* Frozen Panes: `ws.freeze_panes = f"{sheet.freeze_col}6"`.
-* Data Rows (`6` to `5 + len(rows)`): 10pt `#0F172A`, thin bottom hairline `#E2E8F0`.
-* Grand Total Footer Row (`footer_row = 6 + len(rows)`): Bold 10pt `#0F172A`, fill `#F6F8FA`, `Border(top=Side(style="thin", color="94A3B8"), bottom=Side(style="double", color="0F172A"))`.
-* Column A gets `sheet.footer_label`.
-* Every column with `sum_in_footer=True`: if `use_sum_formulas and len(rows) > 0`, assign `f"=SUM({col_letter}6:{col_letter}{5 + len(rows)})"` and set `cell.number_format = INDIAN_MONEY_FORMAT` (or `QTY_FORMAT`); if `len(rows) == 0`, assign `0.0`.
-
-
-
-
-5. **Auto-Fit Column Widths:** Measure `max(len(header), max_rendered_row_len) + 3` for each column, clamped strictly between `10` and `48`.
-6. **Collision-Free Sheet Name Sanitizer (`sanitize_sheet_name(raw: str, used: set[str]) -> str`):**
-* Replace forbidden Excel characters (`[]:*?/\\`) with space, collapse repeated spaces, strip leading/trailing apostrophes/whitespace, fallback to `"Sheet"` if empty.
-* Truncate base to max `31` chars. If lowercase name already exists in `used`, append `_2`, `_3`, ... trimming base to `31 - len(suffix)` so length NEVER exceeds 31 chars and case-insensitive uniqueness is guaranteed. Add final lowercase name to `used`.
-
-
-7. **Companion Streaming CSV Builder (`build_csv_bytes(sheet: SheetSpec) -> bytes`):**
-* Uses `io.StringIO` + `csv.writer`, prepending UTF-8 BOM (`\ufeff`).
-* Writes header row + data rows using identical `ColumnSpec` list: numeric cells formatted as plain exact `Decimal` strings (`quantize_money(v)` quantized to 2dp for money, raw `-` sign, zero currency symbols per `DESIGN_SYSTEM.md §8.13`); text cells passed through `sanitize_csv_cell`.
+1. **Live Cash & Bank Card:** Total liquid cash + bank balance in `--fs-kpi` tabular INR + itemized Cash/Bank rows.
+2. **Overdue Receivables Card:** Total overdue AR + top 5 overdue customers with a 1-tap **`WhatsApp Remind`** button (`wa.me` link pre-filled with overdue amount + company UPI link if configured).
+3. **Pending OCR Bills Card:** Count of `NEEDS_REVIEW` documents from `GET /api/v1/automation/ocr/documents` + 1-tap **`Review Bills`** navigation button.
+4. **Low-Stock & MSME 43B(h) Shield Card:** Count/top items at or below reorder level + unpaid MSME Sec 43B(h) bills approaching or past 45 days from `GET /api/v1/reports/health-check`.
 
 
 
@@ -433,370 +464,75 @@ Build one clean, zero-pandas workbook & CSV engine shared across GSTR-9/9C, Colu
 
 ---
 
-## 4. Tally `F8` Columnar Register & Universal `Ctrl+E` Export (`backend/app/modules/reporting/`)
+## 5. Comprehensive Async Pytest Suite (`backend/tests/test_m7b_imports_health_and_ux_moat.py`)
 
-Create `backend/app/modules/reporting/` (`__init__.py`, `excel_exporter.py`, `schemas.py`, `service.py`, `router.py`) and mount `reporting_router` in `backend/app/main.py`.
-
-### 4.1 Columnar Register Pivot Engine (`GET /api/v1/reports/columnar-register`)
-
-#### Query Parameters
-
-* `register_type`: `Literal["SALES", "PURCHASE", "CREDIT_NOTE", "DEBIT_NOTE", "LEDGER"]`
-* `ledger_id: int | None = None` (strictly required when `register_type == "LEDGER"`; return HTTP `422` if omitted or HTTP `404` if ledger does not belong to `company_id`)
-* `from_date: date | None = None`, `to_date: date | None = None` (default to active FY `start_date`..`end_date`; return HTTP `422` if `from_date > to_date`)
-* Boolean toggles:
-* `include_gstin: bool = True`
-* `include_pan: bool = False`
-* `include_ref_no: bool = True`
-* `include_pos: bool = True`
-* `include_qty: bool = False`
-* `include_narration: bool = False`
-* `include_gstr2b_status: bool = False`
-
-
-
-#### Exact Pivot & Tie-Out Algorithm
-
-1. **Fetch Vouchers:** Query `POSTED` `Voucher` rows for `company_id` within `[from_date, to_date]` filtered by `voucher_type == register_type` (or for `LEDGER`, all `POSTED` vouchers having at least one `VoucherLine.ledger_id == ledger_id`), ordered by `(voucher_date ASC, id ASC)`, eager-loading `lines -> ledger -> group`. Also batch-load linked `Invoice` rows (with `selectinload(Invoice.lines)`) by `voucher_id` and linked `Gstr2bRecord` rows by `matched_voucher_id` / `matched_invoice_id`.
-2. **Anchor Line & Inventory COGS Pair Isolation:**
-* For `SALES` / `PURCHASE` / `CREDIT_NOTE` / `DEBIT_NOTE`: Anchor line is the `Invoice.party_ledger_id` line (or the `GRP-DEBT` / `GRP-CRED` / `GRP-BANK` / `GRP-CASH` party leg for raw vouchers without an `Invoice`).
-* For `LEDGER`: Anchor line is the queried `ledger_id` leg.
-* **Perpetual Inventory COGS Guard:** On Sales/Credit Note vouchers that include an internal perpetual COGS pair (`COGS` / `Cost of Goods Sold` Debit paired with `Stock-in-Hand` / `Inventory` Credit of identical value), exclude the matched COGS + Stock-in-Hand pair from the columnar register columns so horizontal columns represent the pure invoice/tax/charge breakdown and tie strictly to `Gross Total`.
-
-
-
-
-3. **Airtight Sign Convention (Mathematical Zero-Drift Identity):**
-* Determine register polarity:
-* `SALES` / `DEBIT_NOTE` (outward): `gross_total = anchor_dr - anchor_cr`; each dynamic non-anchor line contributes `line.credit_amount - line.debit_amount`.
-* `PURCHASE` / `CREDIT_NOTE` (inward): `gross_total = anchor_cr - anchor_dr`; each dynamic non-anchor line contributes `line.debit_amount - line.credit_amount`.
-* `LEDGER`: Compute net anchor side (`anchor_dr - anchor_cr` for Dr-normal ledgers, `anchor_cr - anchor_dr` for Cr-normal ledgers); each contra line uses the opposite sign so `SUM(dynamic_values) == gross_total` holds identically.
-
-
-* **Check on TDS + Round-Off Example (Purchase):**
-* Taxable Purchase `100,000.0000` (Dr → `+100000.0000`) + Input IGST `18,000.0000` (Dr → `+18000.0000`) + TDS Payable `2,000.0000` (Cr → `-2000.0000`) + Round Off `0.4000` (Dr → `+0.4000`) = Gross Total Payable `116,000.4000` (Cr).
-* Row sum of dynamic columns `== 116,000.4000 == gross_total` (exact `Decimal("0.0000")` drift!).
-
-
-
-
-4. **Dynamic Column Discovery & Deterministic Ordering:**
-* Collect every distinct `ledger_id` touched by non-anchor lines across all fetched vouchers into `dynamic_columns: list[ColumnarDynamicColumn]` (`key = f"ldg_{ledger.id}"`, `ledger_id`, `ledger_code`, `label = ledger.name`, `category`).
-* Sort dynamic columns deterministically by category priority then `ledger.code ASC`:
-1. `TAXABLE` (Sales / Purchase / Income / Expense base ledgers)
-2. `CGST` (names matching `cgst`)
-3. `SGST` (names matching `sgst` / `utgst`)
-4. `IGST` (names matching `igst`)
-5. `CESS` (names matching `cess`)
-6. `OTHER_CHARGE` (Freight, Packing, Discount, etc.)
-7. `TDS` (names matching `tds`)
-8. `ROUND_OFF` (names matching `round off` / `round-off`)
-
-
-
-
-5. **Metadata Enrichment:**
-* `party_gstin`: `party_ledger.party_gstin` (when `include_gstin`).
-* `party_pan`: `party_ledger.party_pan` if column exists on `Ledger`, else `party_gstin[2:12]` when `party_gstin` has length 15 (when `include_pan`).
-* `ref_no`: `voucher.reference_no` or `invoice.supplier_invoice_no` (when `include_ref_no`).
-* `place_of_supply`: `invoice.place_of_supply` or `party_ledger.party_state_code` (when `include_pos`).
-* `quantity_summary` + `total_quantity`: summed quantity + UQC label from `invoice.lines` (when `include_qty`).
-* `narration`: `voucher.narration` (when `include_narration`).
-* `gstr2b_status`: linked `Gstr2bRecord.recon_status` if matched, `"MISSING_IN_2B"` for posted purchases without a match, `"N/A"` for sales/other (when `include_gstr2b_status`).
-
-
-6. **Response Schema (`ColumnarRegisterResponse`):**
-* `company_id`, `register_type`, `ledger_id`, `ledger_name`, `from_date`, `to_date`, `dynamic_columns: list[ColumnarDynamicColumn]`, `rows: list[ColumnarRowRead]` (each containing base fields, optional fields, `taxable_value`, `dynamic_values: dict[str, Decimal]`, `gross_total`), `totals: ColumnarTotalsRead` (`taxable_value`, `dynamic_totals: dict[str, Decimal]`, `gross_total`, `row_count`).
-
-
-
-### 4.2 Universal Configurable Export Endpoint (`POST /api/v1/reports/export`)
-
-#### Request Schema (`ReportExportRequest`)
-
-* `report_type`: `Literal["COLUMNAR", "LEDGER_STATEMENT", "DAY_BOOK", "TRIAL_BALANCE", "PROFIT_LOSS", "BALANCE_SHEET", "YTD_GST_RECON"]`
-* `format`: `Literal["XLSX", "CSV"] = "XLSX"`
-* `preset`: `Literal["GST_COLUMNAR", "CA_AUDIT_DETAILED", "PARTY_CONFIRMATION", "CUSTOM"] = "CUSTOM"`
-* Scope/filter fields: `from_date: date | None = None`, `to_date: date | None = None`, `fiscal_year_id: int | None = None`, `register_type: str | None = None`, `ledger_id: int | None = None`, `voucher_type: str | None = None`, `status: str | None = None`, `search: str | None = None`
-* Configuration toggles:
-* `condensed_vs_detailed: Literal["CONDENSED", "DETAILED"] = "DETAILED"`
-* `show_narration: bool = False`
-* `show_voucher_no: bool = True`
-* `show_running_balance: bool = True`
-* `show_opening_balance: bool = True`
-* `show_party_gstin: bool = True`
-* `show_party_pan: bool = False`
-* `show_qty: bool = False`
-* `show_gstr2b_status: bool = False`
-* `include_zero_balances: bool = False`
-
-
-
-#### Preset Resolution & Report Adapters
-
-* When `preset != "CUSTOM"`, apply the preset's canonical toggle profile (explicitly allow non-default overrides if user modifies a preset):
-* `GST_COLUMNAR`: `DETAILED`, GSTIN + PAN + Voucher No + Qty + GSTR-2B Status ON, Narration OFF.
-* `CA_AUDIT_DETAILED`: `DETAILED`, Narration + Voucher No + Opening + Running Balance + GSTIN ON.
-* `PARTY_CONFIRMATION`: `CONDENSED`, Voucher No + Opening + Running Balance ON, Narration + GSTIN + PAN + GSTR-2B OFF.
-
-
-* Build `SheetSpec` by delegating strictly to existing services (zero duplicated accounting SQL):
-* `COLUMNAR` → `get_columnar_register(...)` (one flat sheet with all visible base + dynamic tax/charge columns + `=SUM()` footer).
-* `LEDGER_STATEMENT` → `ledger_service.get_ledger_statement(...)` (respects `show_opening_balance`, `show_voucher_no`, `show_narration`, `show_running_balance`, `show_party_gstin`).
-* `DAY_BOOK` → `ledger_service.get_day_book(...)` (in `DETAILED` mode emits one row per voucher line with ledger name; in `CONDENSED` mode emits one summary row per voucher).
-* `TRIAL_BALANCE` → `ledger_service.get_trial_balance(...)` (in `CONDENSED` mode groups by primary/account group; in `DETAILED` mode lists every ledger with Opening Dr/Cr, Period Dr/Cr, Closing Dr/Cr + `=SUM()` footer).
-* `PROFIT_LOSS` → `ledger_service.get_profit_and_loss(...)` (Trading & P&L rows with Gross Profit & Net Profit).
-* `BALANCE_SHEET` → `ledger_service.get_balance_sheet(...)` (Assets, Liabilities, Equity + Current Period P&L).
-* `YTD_GST_RECON` → `ytd_recon_service.get_ytd_gst_recon(...)` (12-month Apr–Mar recon table with `=SUM()` YTD footer + DRC risk status columns).
-
-
-* **Binary Response Headers:**
-* Filename slug: `{company_slug}_{report_type.lower()}_{from_str}_{to_str}.{ext}` (strip non-`[a-z0-9_-]`).
-* `.xlsx`: `media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"`.
-* `.csv`: `media_type="text/csv; charset=utf-8"`.
-* `Content-Disposition: attachment; filename="..."` + `Access-Control-Expose-Headers: Content-Disposition`.
-
-
-
-### 4.3 1-Click Multi-Ledger Excel Audit Pack (`POST /api/v1/reports/audit-pack-xlsx`)
-
-#### Request Schema (`AuditPackRequest`)
-
-* `group_id: int | None = None`
-* `ledger_ids: list[int] | None = None` (validate that at least one of `group_id` or non-empty `ledger_ids` is supplied; else HTTP `422`)
-* `from_date: date | None = None`, `to_date: date | None = None` (default to active FY bounds)
-* `include_narration: bool = True`
-* `include_zero_ledgers: bool = False`
-
-#### Workbook Generation Flow
-
-1. Resolve target ledgers strictly scoped to `company_id`:
-* If `group_id` is supplied, verify group belongs to `company_id` (HTTP `404` otherwise) and recursively gather `group_id` plus all descendant `AccountGroup` IDs; fetch all active `Ledger` rows in those groups ordered by `code ASC`.
-* If `ledger_ids` is supplied, fetch matching `Ledger` rows belonging to `company_id` ordered by `code ASC`.
-
-
-2. For each resolved ledger, call `ledger_service.get_ledger_statement(...)` for `[from_date, to_date]`. If `not include_zero_ledgers`, skip ledgers with zero opening balance AND zero transactions in the period (unless every ledger in the group is zero, in which case keep them so the pack is never empty).
-3. Allocate collision-free worksheet names via `sanitize_sheet_name(f"{ledger.code} {ledger.name}", used_names)` (guaranteed ≤ 31 chars).
-4. Construct **`Index & Summary`** (`SheetSpec` #1):
-* Columns: `Code`, `Ledger Name`, `Account Group`, `Opening Dr`, `Opening Cr`, `Period Dr`, `Period Cr`, `Closing Dr`, `Closing Cr`, `Txns`, `Go To Sheet`.
-* Each row sets an internal Excel hyperlink on `Ledger Name` / `Go To Sheet` pointing to `#'{escaped_sheet_name}'!A1` (single quotes doubled per Excel spec).
-* Footer row uses live `=SUM()` formulas across all 6 monetary columns.
-
-
-5. Construct one `SheetSpec` per ledger (`SheetSpec` #2..N+1):
-* Columns: `Date`, `Voucher No`, `Voucher Type`, `Particulars`, (`Narration` when `include_narration=True`), `Debit`, `Credit`, `Running Balance`, `Dr/Cr`.
-* First row shows Opening Balance (if non-zero); subsequent rows show chronological entries; footer row uses `=SUM()` on `Debit` and `Credit`.
-* Set `back_link_sheet="Index & Summary"` so Row 3 includes a clickable return link.
-
-
-6. Return binary `.xlsx` stream with filename `{company_slug}_audit_pack_{group_or_custom}_{from_date}_{to_date}.xlsx`.
-
----
-
-## 5. Frontend Views, `F8: Columnar` & `Ctrl+E` Universal Export Drawer
-
-All frontend code MUST follow `DESIGN_SYSTEM.md` (semantic CSS variables only, zero raw hex, `lucide-react` icons, tabular figures, Light + Dark mode parity), React 19.3 (no `forwardRef`), and TanStack Table v9 (`useTable` + static `tableFeatures({...})` + `table.FlexRender`).
-
-### 5.1 Typed API Client & Hooks
-
-* **Create `frontend/src/api/reporting.ts`:**
-* Reuse the active `X-Company-Id` header retrieval from `frontend/src/lib/api.ts` (never hardcode company ID `1`).
-* Export `fetchColumnarRegister(params)`, `exportReportBinary(payload)`, `exportAuditPackXlsx(payload)`, and `downloadBlobResponse(response, fallbackFilename)` (reads `Content-Disposition` filename, creates temporary object URL, clicks anchor, revokes URL).
-
-
-* **Create `frontend/src/hooks/useReporting.ts`:**
-* `useColumnarRegister(params, enabled)` — TanStack Query keyed by `["columnar-register", activeCompanyId, params]`.
-* `useExportReport()` & `useAuditPackExport()` — mutations handling loading state, blob download, and error banner surfacing.
-
-
-* **Extend `frontend/src/hooks/useIndiaTax.ts`:**
-* Add `useYtdGstRecon(fiscalYearId)`, `useUpsertPortalSnapshot()`, `useImportGstr2a()`, `useGstr9Report(fiscalYearId)`, `useExportGstr9Xlsx()`, and `useCaComplianceBoard(periodMmyyyy)`. All mutations invalidate `["ytd-gst-recon"]`, `["gstr9"]`, and `["ca-compliance-board"]` queries.
-
-
-
-### 5.2 Universal `ExportConfigDrawer.tsx` (`Ctrl+E`)
-
-* **Path:** `frontend/src/components/reporting/ExportConfigDrawer.tsx`
-* **Props:** `open`, `onClose`, `reportType`, `defaultFilters` (active `from_date`, `to_date`, `fiscal_year_id`, `register_type`, `ledger_id`, `voucher_type`, `status`, `search`), optional `initialToggles`, and optional `onPrint?: () => void` (defaults to `window.print()`).
-* **Global Keyboard Binding (`Ctrl+E` / `Cmd+E`):**
-* Add a reusable hook `useReportExportShortcut(onOpen)` (or register inside `useKeymap.ts`) active whenever one of the 7 report screens is mounted: listens for `(e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e"` (ignoring when focus is inside a text `input`/`textarea` unless modifier held cleanly), calls `e.preventDefault()` to block the browser search bar, and opens `ExportConfigDrawer`.
-
-
-* **Drawer UI Structure:**
-1. **Header:** Title `"Configure & Export"` + active report badge + `Ctrl+E` Kbd chip.
-2. **Preset Chips Row (3 One-Click Presets):**
-* **GST Columnar Sheet** (`GST_COLUMNAR`)
-* **CA Audit Detailed** (`CA_AUDIT_DETAILED`)
-* **Party Confirmation Clean** (`PARTY_CONFIRMATION`)
-* Active preset uses `--accent-primary` border/highlight; flipping any checkbox transitions preset indicator to `Custom`.
-
-
-3. **Format Selector:** Segmented control — **Native Excel (`.xlsx`)** (default), **CSV (`.csv`)**, **A4 Print (PDF)**.
-4. **Domestic-India-Only Options Panel:**
-* Radio/segmented toggle: **Detailed** vs. **Condensed**.
-* Clean checkboxes (render report-applicable toggles without clutter): *Show Narration*, *Show Voucher No.*, *Show Opening Balance*, *Show Running Balance*, *Party GSTIN*, *Party PAN*, *Quantity / UQC*, *GSTR-2B Match Status*, *Include Zero-Balance Ledgers*.
-* Strictly zero legacy Service Tax / CST / Excise / Forex checkboxes.
-
-
-5. **Sticky Footer:** `Cancel` button + primary CTA (`Download .xlsx` / `Download .csv` / `Print A4`) showing inline spinner during download and error banner on failure.
-6. **Persistence:** Save and restore last-used toggles per `reportType` in `localStorage` (`lp_export_prefs_v1`).
-
-
-* **Toolbar Wiring (All 7 Screens):** Add an explicit secondary button **`Export`** with trailing `Ctrl+E` Kbd chip and mount `ExportConfigDrawer` on:
-1. `LedgerStatementView.tsx`
-2. `DayBookView.tsx`
-3. `TrialBalanceView.tsx`
-4. `ProfitLossView.tsx`
-5. `BalanceSheetView.tsx`
-6. `ColumnarRegisterView.tsx`
-7. `YtdGstReconTab.tsx`
-
-
-
-### 5.3 Live `F8` Columnar Register (`ColumnarRegisterView.tsx`)
-
-* **Path:** `frontend/src/features/reports/ColumnarRegisterView.tsx`
-* **Navigation & `F8` Shortcut:**
-* Add **"Columnar Register"** under Reports in `AppShell.tsx` sidebar and `"Columnar Register (F8)"` in `CommandPalette.tsx` (`Alt+G`).
-* Add an **`F8: Columnar`** button on `InvoiceListPage.tsx` (opening Columnar Register pre-selected to the active Sales/Purchase register and date window) and on `LedgerStatementView.tsx` (opening Columnar Register in `LEDGER` mode pre-selected to the active `ledgerId`). Bind `F8` (when not inside a drawer/input) on those two screens to switch directly into Columnar mode.
-
-
-* **View Layout:**
-* **Header Row:** Title `"Columnar Register"`, Register Type segmented switcher (`Sales`, `Purchase`, `Credit Note`, `Debit Note`, `Ledger`), conditional `LedgerCombobox` when `Ledger` selected, Date Range pickers, and **`Export (Ctrl+E)`** button.
-* **Live Toggle Bar:** Compact chip toggles for `GSTIN`, `PAN`, `Ref No`, `POS`, `Qty/UQC`, `Narration`, and `GSTR-2B Status` — flipping any toggle refetches or updates columns live.
-* **Pivoted Accounting Table:** TanStack Table v9 (`useTable` + static `tableFeatures` + `table.FlexRender`) inside a single `.table-scroll` container (`overflow: auto`), sticky first column (`Date` / `Party Name` with `--shadow-sticky-col`), right-aligned `--font-num` tabular columns for `Taxable Value`, every dynamically discovered horizontal tax/charge/TDS/round-off column, and `Gross Total`.
-* **Sticky Grand Total Footer:** Bold `--bg-row-group` row with top `1px solid var(--border-strong)` and bottom `3px double var(--border-strong)` across all numeric columns.
-
-
-
-
-
-### 5.4 Multi-Ledger Audit Pack on `ChartOfAccountsView.tsx`
-
-* Beside the existing Account Group filter bar, add an **`Export Audit Pack (.xlsx)`** button (icon: `FileSpreadsheet`).
-* Clicking it calls `POST /api/v1/reports/audit-pack-xlsx` with the currently selected `group_id` (or all filtered `ledger_ids` when "All Groups" is selected) for the active FY date range, displaying a loading state and downloading the multi-sheet workbook cleanly.
-
-### 5.5 Compliance Hub Extensions (`frontend/src/features/tax/`)
-
-Extend `ComplianceHubPage.tsx` with 3 new tabs alongside existing GSTR-1, GSTR-2B/IMS, GSTR-3B, E-Invoice, and TDS tabs:
-
-1. **`YtdGstReconTab.tsx` (`YTD Recon (1/3B/2B/2A)`):**
-* **Top KPI Strip (4 Cards):** YTD Outward Tax (Books), GSTR-1 vs. 3B Variance (highlights `DRC-01B Risk` count), 3B vs. 2B ITC Variance (highlights `DRC-01C Risk` count), and Late-Filing Vendors (2A-only count).
-* **Action Bar:** FY selector, **"Record Portal Snapshot"** button, **"Import GSTR-2A JSON"** button, **"Late-Filer 2A-Only (N)"** drawer button, and **`Export (Ctrl+E)`** button.
-* **12-Month Apr–Mar Matrix:** TanStack Table v9 showing Month, Books Outward Tax, GSTR-1 Tax, GSTR-3B Outward Tax, `1 vs 3B Diff` + `DRC-01B` pill (`AlertTriangle` + `--status-danger-bg`), Books ITC, GSTR-2B ITC, GSTR-2A ITC, GSTR-3B ITC, `3B vs 2B Diff` + `DRC-01C` pill, and sticky **YTD Total** row.
-* **Portal Snapshot Drawer:** Toggle between *Manual Summary Entry* (`snapshot_type`, `period`, `filing_status`, `filing_date`, `arn`, monetary inputs) and *Upload GSTN JSON* (GSTR-1 / GSTR-3B / Portal Ledger file ≤ 5 MB).
-* **GSTR-2A Import Drawer:** Period selector + `.json` file upload (≤ 5 MB) showing imported/updated count summary.
-* **Late-Filing Vendors Drawer:** Lists every `late_filing_2a_only` invoice (Supplier GSTIN, Name, Invoice No, Date, Taxable Value, ITC Deferred, Filing Date, Reason).
-* **Portal Electronic Ledger vs. GL Mirror Card:** Compact 3-row reconciliation table comparing Portal Cash / Credit / Liability Ledger snapshot balances against live GL `Duties & Taxes` balances with Variance + `Matched` / `Variance` / `No Snapshot` status pill.
-
-
-2. **`Gstr9AnnualTab.tsx` (`GSTR-9 / 9C Annual`):**
-* **Header Bar:** FY selector + primary CTA **`Download GSTR-9 / 9C Pack (.xlsx)`** (`GET /api/v1/tax/india/gstr9/export-xlsx`).
-* **GSTR-9C Executive Tie-Out Banner (2 Side-by-Side Cards):**
-* *Table 5 Turnover Recon:* Audited P&L Turnover (`5A`) vs. GSTR-9 Turnover (`5Q`) → Unreconciled Diff (`5R`) with `CheckCircle2` green pill when `0.00` or `AlertTriangle` warning pill when non-zero.
-* *Table 12 ITC Recon:* Books Eligible ITC (`12E`) vs. GSTR-9 Net ITC (`12F`) → Unreconciled Diff (`12G`).
-
-
-* **Structured GSTR-9 / 9C Tables:** Clean section tables for Table 4 (Outward Taxable), Table 5 (Exempt/Zero-Rated), Table 6 & 7 (ITC Availed & Sec 17(5) Reversals), Table 8 (2B vs Books ITC), Table 9 (Tax Paid Cash vs ITC), GSTR-9C Table 9 (Rate-Wise Tax Tie-Out), and Table 17 (Outward HSN Summary).
-
-
-3. **`CaComplianceBoardTab.tsx` (`CA Compliance Board`):**
-* **Header Bar:** Return Period selector (`MMYYYY`, defaults to previous month) + 4 urgency summary pills (`Total Active Clients`, `Fully Filed`, `Overdue Returns`, `3-Yr Time-Bar Alerts`).
-* **Cross-Company Matrix (TanStack Table v9):** Columns for `Company Name`, `GSTIN` (`--font-mono`), `State`, `GSTR-1 (11th)`, `IMS Cutoff (14th)`, `GSTR-3B (20th)`, `TDS 281 (7th)`, `3-Yr Time-Bar`, and `Action` (**"Switch & Open"** button that switches active `X-Company-Id` and navigates to that company's `YTD Recon` tab).
-* **Status Pills (Icon + Text always):** `FILED` (`CheckCircle2`, `--status-success`), `IN_PROGRESS` (`Clock`, `--accent-primary`), `PENDING` (`Clock`, `--status-warning`), `OVERDUE` (`XCircle`, `--status-danger`), `APPROACHING_3YR_BAR` / `TIME_BARRED` (`ShieldAlert`, `--status-danger`).
-
-
-
----
-
-## 6. Comprehensive Async Pytest Suite (`backend/tests/test_m7a_ytd_gst_and_excel_reporting.py`)
-
-Reuse the existing async SQLite test fixture and `httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")` from `backend/tests/conftest.py`. Seed both Indian companies (`Bharat Hardware & Exports Pvt. Ltd.` and `Deccan Precision Components Pvt. Ltd.`) so multi-company tests run deterministically.
+Reuse the existing async SQLite test fixture and `httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")` from `backend/tests/conftest.py`. Seed both Indian companies (`Bharat Hardware` & `Deccan Precision`) to verify strict `X-Company-Id` tenant isolation.
 
 ### Mandatory Test Cases & Exact Numeric Assertions
 
-1. **`test_ytd_recon_drc01b_drc01c_and_2a_late_filers`:**
-* Upsert `GSTR1_FILED` snapshot for `102026` with `outward_taxable="100000.0000"`, `outward_igst="18000.0000"`.
-* Upsert `GSTR3B_FILED` snapshot for `102026` with `outward_taxable="80000.0000"`, `outward_igst="14400.0000"`, `itc_igst="12000.0000"`.
-* Seed/import one `Gstr2bRecord` for `102026` with `igst_amount="9000.0000"`, `invoice_no="SUP/26/001"`.
-* Import GSTR-2A JSON for `102026` containing BOTH `SUP/26/001` (`igst="9000.0000"`) AND late-filed invoice `SUP/26/002` (`igst="3000.0000"`, `gstr1_filing_date="2026-11-15"`).
-* Assert `GET /api/v1/tax/india/ytd-recon`:
-* `len(months) == 12` (`042026` through `032027`).
-* Month `102026`: `diff_1_vs_3b_tax == "3600.0000"`, `drc_01b_risk is True`, `"102026" in drc_01b_risk_months`.
-* Month `102026`: `diff_3b_vs_2b_itc == "3000.0000"`, `drc_01c_risk is True`, `"102026" in drc_01c_risk_months`.
-* `late_filing_2a_only` contains exactly `SUP/26/002` with `total_itc == "3000.0000"` and does NOT contain `SUP/26/001`.
+1. **`test_bulk_import_dry_run_commit_auto_masters_and_size_limit`:**
+* **Invalid File Rejection:** Upload a `.csv` with (a) an invalid Mod-36 GSTIN (`27AAPFU0939F1ZA`) for `LEDGERS`, and (b) an unbalanced voucher group (`Dr 1000.00` vs `Cr 900.00`) for `VOUCHERS`.
+* Assert `POST /api/v1/imports/dry-run` returns `200` with `error_count >= 1`, `can_commit is False`, and exact cell error reasons.
+* Assert `POST /api/v1/imports/commit` on the invalid CSV returns HTTP `422` and creates ZERO database rows.
 
 
-* Upsert `PORTAL_LEDGER` snapshot with `cash_ledger_balance="25000.0000"` and assert `portal_ledger_mirror.cash.portal_balance == "25000.0000"` and exact `variance == portal_balance - books_gl_balance`.
-* Assert uploading a payload larger than 5 MB to `portal-snapshots` or `gstr2a/import-json` returns HTTP `413`.
-* Assert `audit_logs` recorded an entry for the `GST_PORTAL_SNAPSHOT` upsert.
+* **Valid 10-Row Atomic Commit + Auto-Create Masters:** Upload a valid 10-row `VOUCHERS` CSV referencing 2 brand-new expense/party ledgers not yet in DB.
+* Assert dry-run with `auto_create_masters=False` flags `error_count > 0`; dry-run with `auto_create_masters=True` returns `error_count == 0`, `can_commit is True`, and lists both missing ledgers in `missing_ledgers`.
+* Assert `POST /api/v1/imports/commit` with `auto_create_masters=True` returns `200`, `created_count == 10`, `auto_created_ledgers_count == 2`.
+* Assert live `GET /api/v1/reports/trial-balance` remains strictly balanced (`total_debit == total_credit`, drift `Decimal("0.0000")`).
+* Assert `audit_logs` contains 1 `BULK_IMPORT` summary event plus 10 `VOUCHER` `CREATE` events.
 
 
-2. **`test_gstr9_and_gstr9c_tieout_and_xlsx_export`:**
-* Create a clean test Indian company (or use isolated FY) with posted Sales Invoices (intra-state 18% + inter-state 18% + 1 Credit Note) and Purchase Invoices (including 1 Sec 17(5) ineligible line).
-* Call `GET /api/v1/reports/profit-loss` and `GET /api/v1/tax/india/gstr9`.
-* Assert `gstr9c.table_5.audited_turnover_pnl` equals live P&L revenue to exact `Decimal("0.0000")` difference, and `gstr9c.table_5.unreconciled_turnover == "0.0000"`.
-* Assert `gstr9.table_7.sec_17_5_blocked_total` equals exact blocked purchase tax.
-* Assert `gstr9.table_17_hsn` total `taxable_value` equals `gstr9.table_4.net_taxable_excluding_rcm + gstr9.table_5.subtotal_taxable`.
-* Call `GET /api/v1/tax/india/gstr9/export-xlsx`, load bytes via `openpyxl.load_workbook(io.BytesIO(resp.content))`, and assert `wb.sheetnames == ["GSTR-9 Summary", "GSTR-9C Turnover & ITC Recon", "Table 17 HSN"]` with numeric float cells and valid `=SUM(...)` footer formulas.
+* **Preset CRUD & 5 MB Guard:** Save, list, and delete an `ImportMappingPreset`; upload a `> 5 MB` synthetic payload to `/api/v1/imports/dry-run` and assert HTTP `413`.
 
 
-3. **`test_ca_compliance_board_and_tenant_isolation`:**
-* Upsert `GSTR1_FILED` (`FILED`) for Company A (`Bharat Hardware`) for `102026`, leaving Company B (`Deccan Precision`) unfiled.
-* Call `GET /api/v1/tax/india/ca-compliance-board?period_mmyyyy=102026`.
-* Assert both `Bharat Hardware` and `Deccan Precision` appear in `companies`; Company A shows `gstr1.status == "FILED"`, Company B shows `gstr1.status in ("PENDING", "OVERDUE", "IN_PROGRESS")`.
-* Assert single-company endpoints (`GET /api/v1/tax/india/ytd-recon` and `GET /api/v1/reports/columnar-register`) called with `X-Company-Id: <Company B>` contain ZERO snapshots, GSTR-2A records, or vouchers belonging to Company A.
+2. **`test_unlimited_batch_recategorize_30_vouchers_and_safety_locks`:**
+* Create 30 unlocked `POSTED` `PAYMENT` vouchers debiting `Office Expenses` (`₹1,000.0000` each) and crediting `Cash`.
+* Call `POST /api/v1/vouchers/batch-recategorize` with all 30 `voucher_ids` (proving no 25-row cap), swapping `Office Expenses` → `Repairs & Maintenance` with `edit_reason="Reclassify annual workshop repairs"`.
+* Assert HTTP `200`, `updated_count == 30`, `audit_events_written == 30`.
+* Assert every one of the 30 vouchers now has `version_seq >= 2` (bumped by 1), lines point to `Repairs & Maintenance`, 30 `VOUCHER` `UPDATE` rows exist in `audit_logs`, and Trial Balance remains strictly balanced (`Decimal("0.0000")` drift).
+* **BRS-Reconciled Safety Lock:** Create a bank payment voucher, match/reconcile it against a `BankStatementLine`, and submit it to `POST /api/v1/vouchers/batch-recategorize` (`skip_locked=False`).
+* Assert HTTP `409` with `error_code == "BRS_RECONCILED_VOUCHER"` and confirm the voucher's `ledger_id` and `version_seq` are completely unchanged.
 
 
-4. **`test_columnar_register_sales_and_purchase_pivot_math`:**
-* Post a Sales invoice (`Taxable 100,000.0000`, `Output CGST 9% = 9,000.0000`, `Output SGST 9% = 9,000.0000`, `Round Off = +0.5000`, `Gross = 118,000.5000`) and a Purchase invoice with TDS (`Taxable 50,000.0000`, `Input IGST 18% = 9,000.0000`, `TDS 194C 2% = 1,000.0000` Cr, `Gross Payable = 58,000.0000`).
-* Call `GET /api/v1/reports/columnar-register?register_type=SALES&include_gstin=true&include_pan=true&include_narration=true`:
-* Assert every row satisfies `sum(Decimal(v) for v in row["dynamic_values"].values()) == Decimal(row["gross_total"])` (`Decimal("0.0000")` drift).
-* Assert `totals.gross_total` equals exact sum of row `gross_total` values.
+3. **`test_pre_close_cleanup_radar_all_7_checks`:**
+* Seed isolated test fixtures for a clean company/FY targeting all 7 checks:
+1. Overdraw `Cash` ledger by `₹5,000.0000` (abnormal Cr closing balance → `NEGATIVE_CASH_OR_BANK`).
+2. Post `₹2,500.0000` into a `Suspense A/c` ledger (`UNCLEARED_SUSPENSE`).
+3. Post two `PURCHASE` invoices from the same vendor GSTIN with `supplier_invoice_no="INV-0042"` and `supplier_invoice_no="INV/42"` (`DUPLICATE_VENDOR_BILLS` normalized match).
+4. Post `₹10,000.0000` expense in prior window and `₹45,000.0000` (`4.5x`) in current window for `Travelling Expenses` (`EXPENSE_OUTLIER_3X`).
+5. Post an unpaid ITC-eligible `PURCHASE` invoice dated 165 days before `as_of_date` (`RULE_37_180_DAY_CLIFF`).
+6. Create an MSME vendor (`is_msme_vendor=True`, `msme_udyam_no="UDYAM-UP-01-0001234"`, `msme_payment_terms_days=30`) and post an unpaid `PURCHASE` invoice dated 38 days before `as_of_date` (`MSME_43BH_45_DAY_CLIFF`, `severity == "CRITICAL"`).
+7. Insert an `UNRECONCILED` `BankStatementLine` dated 25 days before `as_of_date` (`UNRECONCILED_BANK_ITEMS`).
 
 
-* Call `GET /api/v1/reports/columnar-register?register_type=PURCHASE&include_gstr2b_status=true`:
-* Assert dynamic columns contain Purchase, Input IGST, and TDS Payable (`-1000.0000`), and `sum(dynamic_values) == Decimal("58000.0000") == Decimal(row["gross_total"])`.
+* Call `GET /api/v1/reports/health-check?from_date=...&to_date=...&as_of_date=...`.
+* Assert HTTP `200`, `len(checks) == 7`, and EVERY ONE of the 7 codes has `status == "FLAGGED"`, `count >= 1`, exact expected `impact_amount`, and populated `drilldown_records`.
 
 
+4. **`test_vendor_itc_reliability_grades`:**
+* Create Vendor Alpha (`party_phone="9876543210"`) with 2 posted GST purchase bills (`₹1,800.0000` GST each) both matched `EXACT_MATCH` in `gstr2b_records`.
+* Create Vendor Beta (`party_phone="9123456789"`) with 2 posted GST purchase bills (`₹3,600.0000` GST each = `₹7,200.0000` total GST) absent from `gstr2b_records`.
+* Call `GET /api/v1/tax/india/vendor-grades`.
+* Assert Vendor Alpha has `grade == "A"`, `match_rate == "100.0000"`, `gst_at_risk == "0.0000"`.
+* Assert Vendor Beta has `grade == "HOLD_RISK"`, `missing_in_2b_count == 2`, `gst_at_risk == "7200.0000"`, `len(missing_invoices) == 2`, and `party_phone == "9123456789"`.
 
 
-5. **`test_universal_excel_export_numeric_cells_sum_formulas_and_injection_defense`:**
-* Post a voucher containing malicious narration `=HYPERLINK("[http://evil.example](http://evil.example)","Click")` and a party/line note `+SUM(A1:A5)`.
-* Call `POST /api/v1/reports/export` with `report_type="DAY_BOOK"`, `format="XLSX"`, `preset="CA_AUDIT_DETAILED"`.
-* Parse binary response with `openpyxl.load_workbook(io.BytesIO(resp.content), data_only=False)`:
-* Assert HTTP `200`, `Content-Type` is `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, and `Content-Disposition` ends with `.xlsx`.
-* Assert monetary Debit/Credit cells have `isinstance(cell.value, (int, float))` (NEVER `str`) and `cell.number_format == "#,##,##0.00"`.
-* Assert footer Debit/Credit cells start with `"=SUM("`.
-* Assert the malicious narration cell value starts with `"'=HYPERLINK("` (neutralized!) and NOT `"=HYPERLINK("`.
-* Assert `ws.freeze_panes` is set (non-None).
-
-
-* Repeat with `format="CSV"` and assert UTF-8 output neutralizes `'=HYPERLINK(...)`.
-
-
-6. **`test_multi_ledger_audit_pack_xlsx_sheets_and_long_name_sanitization`:**
-* Create two ledgers under `Indirect Expenses` with long colliding 35+ character prefixes and forbidden Excel sheet characters:
-* `"Office Maintenance & Utility Expense [North/Unit:1]"`
-* `"Office Maintenance & Utility Expense [North/Unit:2]"`
-
-
-* Post one balanced voucher touching both ledgers.
-* Call `POST /api/v1/reports/audit-pack-xlsx` with `group_id=<Indirect Expenses id>`.
-* Load workbook via `openpyxl.load_workbook(io.BytesIO(resp.content), data_only=False)`:
-* Assert `wb.sheetnames[0] == "Index & Summary"`.
-* Assert every sheet name has `len(name) <= 31`, zero forbidden chars, and one child sheet exists per active ledger in the group.
-* Assert `Index & Summary` contains internal hyperlinks (`cell.hyperlink is not None`) pointing to valid child sheet names and `=SUM(...)` footer formulas.
-
-
+5. **`test_visual_invoice_template_validation_and_tenant_isolation`:**
+* Call `PUT /api/v1/companies/current/invoice-template` on Company A with valid `layout="CLEAN_MODERN"`, `upi_vpa="bharathardware@upi"`, `upi_payee_name="Bharat Hardware"`, small valid PNG `logo_data_url`, and `show_upi_qr=True`.
+* Assert HTTP `200` and `GET /api/v1/companies/current/invoice-template` on Company A returns the exact persisted config, while `GET` with `X-Company-Id: <Company B>` still returns default `CLASSIC_GST` with `upi_vpa is None`.
+* Assert `PUT` with invalid UPI VPA (`"not-a-valid-vpa"`) returns HTTP `422`.
+* Assert `PUT` with a base64 PNG `logo_data_url` exceeding `150 KB` (e.g., 160 KB decoded) returns HTTP `422`.
+* Assert `PUT` with a non-image data URI (`data:text/html;base64,...`) returns HTTP `422`.
+* Assert `audit_logs` recorded the Company A template update.
 
 
 
 ---
 
-## 7. Exact Verification Commands, Live Browser Checklist & Completion Protocol
+## 6. Exact Verification Commands, Live Checklist & Completion Protocol
 
-### 7.1 Backend Verification Commands (Must Pass 100%)
+### 6.1 Backend Verification Commands (Must Pass 100%)
 
 ```bash
 cd backend
@@ -804,15 +540,15 @@ source .venv/bin/activate
 alembic upgrade head
 alembic downgrade -1
 alembic upgrade head
-pytest tests/test_m7a_ytd_gst_and_excel_reporting.py -v
+pytest tests/test_m7b_imports_health_and_ux_moat.py -v
 pytest tests/ -v
 deactivate
 
 ```
 
-### 7.2 Frontend Verification Commands (Must Pass 0 Errors, 0 Warnings)
+### 6.2 Frontend Verification Commands (Must Pass 0 Errors, 0 Warnings)
 
-Note: Use the explicit `-f json` ESLint flag for the Node 18 / ESLint 10 compatibility workaround.
+Note: Use `-f json` for ESLint on Node 18 / ESLint 10 compatibility.
 
 ```bash
 cd frontend
@@ -822,27 +558,26 @@ npm run build
 
 ```
 
-### 7.3 Live 3-Minute Brave + LibreOffice Calc Smoke Test Checklist
+### 6.3 Live Desktop (`1440×900`) & Mobile (`390×844`) Smoke Test Checklist
 
-1. **Columnar Register (`F8`) & `Ctrl+E` Excel Export:** Open **Reports → Columnar Register**, switch between `Sales` and `Purchase`, toggle `GSTIN`, `Qty/UQC`, and `Narration`, verify horizontal dynamic tax/TDS columns sum cleanly to `Gross Total`, press **`Ctrl+E`** (confirm Brave search bar is intercepted), select **GST Columnar Sheet**, download `.xlsx`, and open in **LibreOffice Calc** to confirm monetary cells are real numbers (not text), formatted `#,##,##0.00`, with working `=SUM()` grand totals and frozen header rows.
-2. **Multi-Ledger Audit Pack:** Open **Chart of Accounts**, filter by **Indirect Expenses**, click **Export Audit Pack (.xlsx)**, open in **LibreOffice Calc**, verify `Index & Summary` links jump cleanly to individual ledger tabs and back.
-3. **Compliance Hub (3 New Tabs — Light & Dark Mode):**
-* **YTD Recon (1/3B/2B/2A):** Record a test GSTR-1 / GSTR-3B portal snapshot, verify `DRC-01B` / `DRC-01C` risk pills render with icon + semantic color, test GSTR-2A JSON import, open Late-Filing Vendors drawer, and inspect Portal Electronic Ledger vs. GL Mirror card.
-* **GSTR-9 / 9C Annual:** Verify Table 5 Audited P&L Turnover tie-out and download the 3-sheet GSTR-9/9C `.xlsx` pack.
-* **CA Compliance Board:** Verify both `Bharat Hardware` and `Deccan Precision` appear with GSTR-1 / IMS / GSTR-3B / TDS 281 status pills, click **Switch & Open** to jump into the second company cleanly.
-
-
-4. **Universal `Ctrl+E` Coverage Check:** Press `Ctrl+E` on **Ledger Statement**, **Day Book**, **Trial Balance**, **Profit & Loss**, and **Balance Sheet**, confirming `ExportConfigDrawer` opens and remembers toggled preferences across reloads.
+1. **Bulk Import Studio:** Drop a 5-row synthetic `.csv` with 1 intentionally broken GSTIN/unbalanced row → confirm red error pill blocks commit → fix row and enable **"Auto-Create Missing Masters"** → commit atomically → verify Trial Balance remains `₹0.00` difference.
+2. **Unlimited Batch Recategorize:** Open **Day Book**, select multiple unlocked vouchers via checkboxes, click **`Recategorize Ledger...`**, enter MCA reason, apply, and verify updated lines + `XRayDrawer` MCA Edit Log diff.
+3. **Cleanup Radar & `wa.me` Chaser:** Open **Cleanup Radar**, expand flagged diagnostic cards (including MSME 43B(h) and Rule 37 180-day alerts), click a voucher row to open `XRayDrawer`, and click **`WhatsApp Chaser`** to verify a clean pre-filled `[https://wa.me/91](https://wa.me/91)...` URL opens.
+4. **Vendor ITC Grades:** Open **Compliance Hub → GSTR-2B / IMS**, **F9 Purchase**, and **F5 Payment**; verify Vendor Grade pills (`A` / `B` / `C` / `Hold Risk`) render with icon + semantic token alongside 1-click chaser buttons.
+5. **Visual GST Invoice Studio & UPI QR Print (`Ctrl+P`):** Open **Invoice Studio**, enter dummy UPI VPA `bharathardware@upi` and upload a `< 150 KB` PNG logo, save, open any posted Sales Invoice Print Preview, and confirm the scannable client-side SVG UPI QR renders crisply in Light Mode `@media print`.
+6. **Dual-Persona, Hold-`Alt` & `390px` Owner Pocket Brief:** Toggle **Accountant ↔ Owner** in topbar (confirm plain-English labels match exact figures), hold **`Alt`** for `450ms` on desktop (confirm shortcut overlay fades in and vanishes cleanly on release), then resize Brave DevTools to **`390×844`** in Owner mode to verify **`OwnerPocketBrief`** renders all 4 cards with `>= 44px` tap targets and zero horizontal overflow (Light & Dark Mode).
 
 
 
-### 7.4 Failure Cap & `TASK_STATE.md` Handoff
+### 6.4 Failure Cap & `TASK_STATE.md` Handoff
 
-* **2-Strike Error Cap:** If any migration, pytest, ESLint, or TypeScript check fails, attempt at most 2 targeted fixes. If still failing after 2 attempts, STOP and record the failing command, involved files, and full traceback in `ERROR_LOG.md`.
+* **2-Strike Error Cap:** If any migration, pytest, ESLint, or TypeScript check fails, attempt at most 2 targeted fixes. If still failing after 2 attempts, STOP immediately and record the failing command, involved file paths, and full terminal traceback in `ERROR_LOG.md`.
 
 
-* **On Success — Update `TASK_STATE.md`:** Append a **Milestone 7A Completed** section listing:
-1. All created/modified files.
-2. Exact Alembic round-trip result, `pytest tests/ -v` pass count, and frontend `eslint` / `tsc` / `vite build` output summary.
-3. **Beginner Architecture Summary:** A concise plain-English explanation of how the YTD GST Recon engine, GSTR-9/9C tie-out, shared `openpyxl` Excel exporter, Tally `F8` Columnar pivot, and `Ctrl+E` Export Drawer connect end-to-end across backend and frontend.
-4. **Next Milestone:** Milestone 7B (Bulk Import Studio, Cash-Flow Shields, Cleanup Radar & Visual Invoice/Owner UX).
+* **On Success — Update `TASK_STATE.md`:** Append a **Milestone 7B Completed** section containing:
+1. Complete list of created and modified files.
+2. Exact Alembic upgrade/downgrade/upgrade result, `pytest tests/ -v` pass count, and frontend `eslint` / `tsc` / `vite build` summary.
+3. **Beginner Architecture Summary:** A concise plain-English explanation of how the Bulk Import dry-run/commit pipeline, Batch Recategorize safety locks, 7-check Cleanup Radar, Vendor ITC Grades + `wa.me` Chaser, Visual Invoice Studio UPI QR, and Dual-Persona Owner Pocket Brief connect end-to-end across backend and frontend.
+
+
+4. **Next Milestone:** Milestone 8 (Auth/ACL F1+F11, Dual-Vendor Security Audit, Neon PostgreSQL + RLS Cutover, Visual QA Gate #3, and Production/Offline Deploy).

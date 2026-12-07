@@ -115,7 +115,7 @@ export function ColumnarRegisterView({
         id: 'voucher_number',
         header: 'Vch #',
         accessorKey: 'voucher_number',
-        meta: { minWidth: '124px', mono: true },
+        meta: { minWidth: '136px', mono: true },
         cell: (ctx) => (
           <span className="code-mono text-[12px] font-medium text-primary-text">
             {ctx.row.original.voucher_number}
@@ -126,14 +126,20 @@ export function ColumnarRegisterView({
         id: 'party_name',
         header: 'Particulars / Party',
         accessorKey: 'party_name',
-        meta: { minWidth: '200px' },
+        meta: { minWidth: '220px' },
         cell: (ctx) => (
-          <div className="min-w-0">
-            <div className="truncate font-medium text-primary-text">
+          <div className="min-w-0 max-w-[240px]">
+            <div
+              title={ctx.row.original.party_name}
+              className="block max-w-[240px] truncate overflow-hidden font-medium text-primary-text"
+            >
               {ctx.row.original.party_name}
             </div>
             {includeNarration && ctx.row.original.narration ? (
-              <div className="mt-0.5 truncate text-[11px] text-muted-text">
+              <div
+                title={ctx.row.original.narration}
+                className="mt-0.5 block max-w-[240px] truncate overflow-hidden text-[11px] text-muted-text"
+              >
                 {ctx.row.original.narration}
               </div>
             ) : null}
@@ -147,7 +153,7 @@ export function ColumnarRegisterView({
         id: 'party_gstin',
         header: 'GSTIN',
         accessorKey: 'party_gstin',
-        meta: { minWidth: '148px', mono: true },
+        meta: { minWidth: '168px', mono: true },
         cell: (ctx) => (
           <span className="code-mono text-[12px] text-secondary-text">
             {ctx.row.original.party_gstin ?? 'Unregistered'}
@@ -243,7 +249,7 @@ export function ColumnarRegisterView({
       id: 'taxable_value',
       header: 'Taxable Value',
       accessorKey: 'taxable_value',
-      meta: { minWidth: '130px', align: 'right', mono: true, dividerLeft: true },
+      meta: { minWidth: '140px', align: 'right', mono: true, dividerLeft: true },
       cell: (ctx) => (
         <span className="code-mono num-tabular font-medium text-primary-text">
           {formatCurrency(ctx.row.original.taxable_value)}
@@ -256,7 +262,7 @@ export function ColumnarRegisterView({
         id: `dyn_${col.key}`,
         header: col.label,
         accessorFn: (row) => row.dynamic_values[col.key] ?? '0.0000',
-        meta: { minWidth: '126px', align: 'right', mono: true },
+        meta: { minWidth: '136px', align: 'right', mono: true },
         cell: (ctx) => {
           const raw = ctx.row.original.dynamic_values[col.key] ?? '0.0000'
           const isZero = Number(raw) === 0
@@ -278,7 +284,7 @@ export function ColumnarRegisterView({
       id: 'gross_total',
       header: 'Gross Total',
       accessorKey: 'gross_total',
-      meta: { minWidth: '140px', align: 'right', mono: true, dividerLeft: true },
+      meta: { minWidth: '148px', align: 'right', mono: true, dividerLeft: true },
       cell: (ctx) => (
         <span className="code-mono num-tabular font-semibold text-primary-text">
           {formatCurrency(ctx.row.original.gross_total)}
@@ -325,22 +331,22 @@ export function ColumnarRegisterView({
   ]
 
   const footerRow = data ? (
-    <tr className="border-t-2 border-border-strong font-semibold text-primary-text">
+    <tr className="font-semibold text-primary-text">
       <td
         colSpan={3 + optionalColumnCount}
-        className="sticky left-0 z-[var(--z-sticky)] px-3 py-2.5 text-[12px] uppercase tracking-wide text-secondary-text"
+        className="sticky left-0 z-20 bg-row-group sticky-first-col border-t-2 border-border-strong px-3.5 py-2.5 text-[12px] uppercase tracking-wide text-muted-text whitespace-nowrap"
       >
         Columnar Total ({data.totals.row_count} {data.totals.row_count === 1 ? 'entry' : 'entries'})
       </td>
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 text-right pr-4">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
         {formatCurrency(data.totals.taxable_value)}
       </td>
       {dynamicColumns.map((col) => (
-        <td key={`tot_${col.key}`} className="grand-total-num-cell px-3 py-2.5 text-right pr-4">
+        <td key={`tot_${col.key}`} className="grand-total-num-cell px-3.5 py-2.5 text-right pr-4 whitespace-nowrap">
           {formatCurrency(data.totals.dynamic_totals[col.key] ?? '0.0000')}
         </td>
       ))}
-      <td className="grand-total-num-cell border-l border-border-row px-3 py-2.5 text-right pr-4 font-bold">
+      <td className="grand-total-num-cell border-l border-border-row px-3.5 py-2.5 text-right pr-4 font-bold whitespace-nowrap">
         {formatCurrency(data.totals.gross_total)}
       </td>
     </tr>

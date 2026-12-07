@@ -8,9 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.tenancy import get_active_company_id
-from app.modules.reporting import service
+from app.modules.reporting import health_service, service
 from app.modules.reporting.schemas import (
     AuditPackRequest,
+    CleanupRadarResponse,
     ColumnarRegisterResponse,
     ColumnarRegisterType,
     ReportExportRequest,
@@ -85,4 +86,21 @@ async def export_audit_pack_xlsx_endpoint(
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
+    )
+
+
+@router.get("/health-check", response_model=CleanupRadarResponse)
+async def read_cleanup_radar_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+    from_date: Annotated[date | None, Query()] = None,
+    to_date: Annotated[date | None, Query()] = None,
+    as_of_date: Annotated[date | None, Query()] = None,
+) -> CleanupRadarResponse:
+    return await health_service.get_cleanup_radar(
+        db,
+        company_id,
+        from_date=from_date,
+        to_date=to_date,
+        as_of_date=as_of_date,
     )

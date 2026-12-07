@@ -99,9 +99,13 @@ export interface LedgerDTO {
   party_gstin: string | null
   party_state_code: string | null
   party_pan?: string | null
+  party_phone?: string | null
   deductee_type?: 'INDIVIDUAL_HUF' | 'COMPANY_OTHER'
   default_tds_section_id?: number | null
   credit_days: number
+  is_msme_vendor?: boolean
+  msme_udyam_no?: string | null
+  msme_payment_terms_days?: number | null
   is_system_ledger: boolean
   is_active: boolean
 }
@@ -115,9 +119,36 @@ export interface LedgerCreatePayload {
   party_gstin?: string | null
   party_state_code?: string | null
   party_pan?: string | null
+  party_phone?: string | null
   deductee_type?: 'INDIVIDUAL_HUF' | 'COMPANY_OTHER'
   default_tds_section_id?: number | null
   credit_days?: number
+  is_msme_vendor?: boolean
+  msme_udyam_no?: string | null
+  msme_payment_terms_days?: number | null
+}
+
+export type InvoiceTemplateLayout = 'CLASSIC_GST' | 'CLEAN_MODERN' | 'COMPACT_SERVICE'
+export type InvoiceTemplateHeaderStyle = 'MONOCHROME' | 'SUBTLE_SLATE' | 'CLASSIC_BORDERED'
+
+export interface InvoiceTemplateConfigDTO {
+  layout: InvoiceTemplateLayout
+  header_style: InvoiceTemplateHeaderStyle
+  bank_name: string | null
+  bank_ifsc: string | null
+  bank_account_masked: string | null
+  bank_branch: string | null
+  upi_vpa: string | null
+  upi_payee_name: string | null
+  logo_data_url: string | null
+  signatory_title: string
+  terms_and_conditions: string | null
+  show_hsn: boolean
+  show_uqc: boolean
+  show_discount: boolean
+  show_upi_qr: boolean
+  show_bank_details: boolean
+  show_batch_expiry: boolean
 }
 
 export interface VoucherLineDTO {
@@ -640,5 +671,14 @@ export const coreApi = {
       body: JSON.stringify({
         target_fiscal_year_id: targetFiscalYearId ?? null,
       }),
+    }),
+
+  getInvoiceTemplate: () =>
+    requestJson<InvoiceTemplateConfigDTO>('/companies/current/invoice-template'),
+
+  updateInvoiceTemplate: (payload: InvoiceTemplateConfigDTO) =>
+    requestJson<InvoiceTemplateConfigDTO>('/companies/current/invoice-template', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
+import json
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +32,8 @@ from app.modules.core.schemas import (
     FiscalYearCarryForwardResponse,
     FiscalYearCreateRequest,
     FiscalYearLockRequest,
+    InvoiceTemplateConfig,
+    InvoiceTemplateRead,
 )
 from app.modules.ledger import service as ledger_service
 from app.modules.ledger.exceptions import (
@@ -772,3 +775,57 @@ async def carry_forward_fiscal_year(
         total_opening_cr=total_cr,
         difference=diff,
     )
+
+
+async def get_company_invoice_template(
+    db: AsyncSession, company_id: int
+) -> InvoiceTemplateRead:
+    company = await ledger_service._get_company(db, company_id)
+    if company.invoice_template_json:
+        cfg = InvoiceTemplateConfig.model_validate_json(company.invoice_template_json)
+    else:
+        cfg = InvoiceTemplateConfig()
+    return InvoiceTemplateRead(
+        company_id=company.id,
+        company_legal_name=company.legal_name,
+        **cfg.model_dump(),
+    )
+
+
+async def update_company_invoice_template(
+    db: AsyncSession, company_id: int, payload: InvoiceTemplateConfig
+) -> InvoiceTemplateRead:
+    await begin_write_transaction(db)
+    try:
+        company = await ledger_service._get_company(db, company_id)
+        await ledger_service._acquire_company_write_lock(db, company.id)
+
+        before_cfg = (
+            json.loads(company.invoice_template_json)
+            if company.invoice_template_json
+            else InvoiceTemplateConfig().model_dump()
+        )
+        after_json_str = payload.model_dump_json()
+        company.invoice_template_json = after_json_str
+        await db.flush()
+
+        await record_audit_event(
+            db,
+            company_id=company.id,
+            entity_type=AuditEntityType.COMPANY.value,
+            entity_id=company.id,
+            entity_ref=company.name[:64],
+            action_type=AuditActionType.UPDATE.value,
+            before_snapshot=before_cfg,
+            after_snapshot=payload.model_dump(),
+            edit_reason="Updated visual GST invoice template",
+        )
+        await db.commit()
+        return InvoiceTemplateRead(
+            company_id=company.id,
+            company_legal_name=company.legal_name,
+            **payload.model_dump(),
+        )
+    except Exception:
+        await db.rollback()
+        raise

@@ -1,9 +1,13 @@
+import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
 import { AlertTriangle, ArrowLeft, Printer, RefreshCw } from 'lucide-react'
+import { buildUpiDeepLink } from '../../lib/chaser'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
 import { formatTaxRateLabel, getGstStateName } from '../../lib/gstMath'
 import { formatDecimalQty, GST_UQC_BY_CODE } from '../../lib/gstUqc'
 import { toScaledInt } from '../../lib/decimal'
 import { useInvoiceDetail } from '../../api/gstInventory'
+import { useInvoiceTemplate } from '../../hooks/useReporting'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -28,7 +32,57 @@ function getDocumentHeading(invoiceType: string): { title: string; copyLabel: st
 
 export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewProps) {
   const detailQuery = useInvoiceDetail(invoiceId)
+  const templateQuery = useInvoiceTemplate()
+  const [upiQrSvg, setUpiQrSvg] = useState<string>('')
   const inv = detailQuery.data
+  const tpl = templateQuery.data
+
+  const showHsn = tpl?.show_hsn ?? true
+  const showUqc = tpl?.show_uqc ?? true
+  const showDiscount = tpl?.show_discount ?? true
+  const showBatchExpiry = tpl?.show_batch_expiry ?? true
+  const showBankDetails = tpl?.show_bank_details ?? true
+  const showUpiQr = tpl?.show_upi_qr ?? true
+  const signatoryTitle = tpl?.signatory_title || 'Authorised Signatory'
+
+  const canRenderUpiQr = Boolean(
+    showUpiQr &&
+      tpl?.upi_vpa &&
+      inv &&
+      inv.invoice_type === 'SALES' &&
+      inv.status !== 'CANCELLED',
+  )
+  const upiUri =
+    canRenderUpiQr && tpl?.upi_vpa && inv
+      ? buildUpiDeepLink({
+          vpa: tpl.upi_vpa,
+          payeeName: tpl.upi_payee_name || inv.seller_snapshot.legal_name,
+          amount2dp: Number(inv.grand_total || 0).toFixed(2),
+          invoiceNumber: inv.invoice_number,
+        })
+      : ''
+
+  useEffect(() => {
+    let active = true
+    if (!upiUri) {
+      void Promise.resolve().then(() => {
+        if (active) setUpiQrSvg('')
+      })
+      return () => {
+        active = false
+      }
+    }
+    QRCode.toString(upiUri, { type: 'svg', margin: 1, width: 108 })
+      .then((svg) => {
+        if (active) setUpiQrSvg(svg)
+      })
+      .catch(() => {
+        if (active) setUpiQrSvg('')
+      })
+    return () => {
+      active = false
+    }
+  }, [upiUri])
 
   if (detailQuery.isLoading) {
     return (
@@ -111,7 +165,15 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
       {/* A4 Printable Tax Invoice Sheet */}
       <article className="mx-auto w-full max-w-[920px] rounded-md border border-border-strong bg-surface p-6 text-primary-text print:max-w-none print:rounded-none print:border-border-strong print:p-0 print:shadow-none">
         {/* 1. Statutory Title & Copy Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-border-strong pb-3">
+        <div
+          className={
+            tpl?.header_style === 'CLASSIC_BORDERED'
+              ? 'flex flex-wrap items-center justify-between gap-2 border-2 border-border-strong p-3 mb-2'
+              : tpl?.header_style === 'SUBTLE_SLATE'
+                ? 'flex flex-wrap items-center justify-between gap-2 border border-border-subtle bg-muted px-3 py-2.5 mb-2'
+                : 'flex flex-wrap items-center justify-between gap-2 border-b-2 border-border-strong pb-3'
+          }
+        >
           <div>
             <p className="type-xs uppercase text-muted-text">{heading.copyLabel}</p>
             <h1 className="text-[20px] font-bold tracking-tight text-primary-text">
@@ -139,15 +201,26 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
             <p className="type-xs uppercase text-muted-text">
               {isPurchaseSide ? 'Recipient (Our Company)' : 'Supplier (Seller)'}
             </p>
-            <p className="text-[14px] font-bold text-primary-text">
-              {inv.seller_snapshot.legal_name}
-            </p>
-            <p className="code-mono text-[12px] text-primary-text">
-              GSTIN: {inv.seller_snapshot.gstin ?? 'Unregistered'}
-            </p>
-            <p className="text-[12px] text-muted-text">
-              State: {getGstStateName(inv.origin_state_code)}
-            </p>
+            <div className="flex items-start gap-2.5">
+              {tpl?.logo_data_url ? (
+                <img
+                  src={tpl.logo_data_url}
+                  alt="Seller logo"
+                  className="h-10 w-10 shrink-0 rounded border border-border-subtle bg-white object-contain p-0.5"
+                />
+              ) : null}
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[14px] font-bold text-primary-text">
+                  {inv.seller_snapshot.legal_name}
+                </p>
+                <p className="code-mono text-[12px] text-primary-text">
+                  GSTIN: {inv.seller_snapshot.gstin ?? 'Unregistered'}
+                </p>
+                <p className="text-[12px] text-muted-text">
+                  State: {getGstStateName(inv.origin_state_code)}
+                </p>
+              </div>
+            </div>
           </div>
 
           <div className="md:col-span-4 print:col-span-4 border-b md:border-b-0 md:border-r print:border-b-0 print:border-r border-border-subtle p-3.5 space-y-1">
@@ -212,10 +285,14 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
                 <th className="border-r border-border-subtle px-2.5 py-2 text-left">
                   Description of Goods / Services
                 </th>
-                <th className="w-20 border-r border-border-subtle px-2 py-2 text-left">HSN/SAC</th>
+                {showHsn ? (
+                  <th className="w-20 border-r border-border-subtle px-2 py-2 text-left">HSN/SAC</th>
+                ) : null}
                 <th className="w-24 border-r border-border-subtle px-2 py-2 text-right">Qty</th>
                 <th className="w-24 border-r border-border-subtle px-2 py-2 text-right">Rate</th>
-                <th className="w-20 border-r border-border-subtle px-2 py-2 text-right">Disc.</th>
+                {showDiscount ? (
+                  <th className="w-20 border-r border-border-subtle px-2 py-2 text-right">Disc.</th>
+                ) : null}
                 <th className="w-24 border-r border-border-subtle px-2 py-2 text-right">Taxable</th>
                 {inv.is_inter_state ? (
                   <th className="w-28 border-r border-border-subtle px-2 py-2 text-right">
@@ -242,7 +319,7 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
                   </td>
                   <td className="border-r border-border-subtle px-2.5 py-2">
                     <p className="font-semibold text-primary-text">{ln.description}</p>
-                    {ln.item_sku || ln.batch_ref || ln.godown_code ? (
+                    {showBatchExpiry && (ln.item_sku || ln.batch_ref || ln.godown_code) ? (
                       <p className="mt-0.5 code-mono text-[10.5px] text-muted-text">
                         {[
                           ln.item_sku ? `SKU: ${ln.item_sku}` : null,
@@ -255,28 +332,34 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
                       </p>
                     ) : null}
                   </td>
-                  <td className="border-r border-border-subtle px-2 py-2 code-mono text-primary-text">
-                    {ln.hsn_sac_code ?? '—'}
-                  </td>
+                  {showHsn ? (
+                    <td className="border-r border-border-subtle px-2 py-2 code-mono text-primary-text">
+                      {ln.hsn_sac_code ?? '—'}
+                    </td>
+                  ) : null}
                   <td className="border-r border-border-subtle px-2 py-2 text-right code-mono">
                     {formatDecimalQty(
                       ln.quantity,
                       GST_UQC_BY_CODE[ln.uqc_code]?.defaultDecimals ?? 2,
                     )}{' '}
-                    <span className="text-[10.5px] text-muted-text">
-                      {ln.unit_symbol && ln.unit_symbol.toUpperCase() !== ln.uqc_code
-                        ? `${ln.unit_symbol} (${ln.uqc_code})`
-                        : ln.uqc_code}
-                    </span>
+                    {showUqc ? (
+                      <span className="text-[10.5px] text-muted-text">
+                        {ln.unit_symbol && ln.unit_symbol.toUpperCase() !== ln.uqc_code
+                          ? `${ln.unit_symbol} (${ln.uqc_code})`
+                          : ln.uqc_code}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="border-r border-border-subtle px-2 py-2 text-right code-mono">
                     {formatCurrency(ln.unit_price, { showSymbol: false })}
                   </td>
-                  <td className="border-r border-border-subtle px-2 py-2 text-right code-mono text-muted-text">
-                    {toScaledInt(ln.discount_amount) > 0n
-                      ? formatCurrency(ln.discount_amount, { showSymbol: false })
-                      : '—'}
-                  </td>
+                  {showDiscount ? (
+                    <td className="border-r border-border-subtle px-2 py-2 text-right code-mono text-muted-text">
+                      {toScaledInt(ln.discount_amount) > 0n
+                        ? formatCurrency(ln.discount_amount, { showSymbol: false })
+                        : '—'}
+                    </td>
+                  ) : null}
                   <td className="border-r border-border-subtle px-2 py-2 text-right code-mono font-medium">
                     {formatCurrency(ln.taxable_amount, { showSymbol: false })}
                   </td>
@@ -383,12 +466,33 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
                 <p className="mt-0.5 text-[12px] text-muted-text">{inv.narration}</p>
               </div>
             ) : null}
-            <div className="border-t border-border-subtle pt-2.5 text-[11px] text-muted-text">
-              <p className="font-semibold text-primary-text">Statutory Declaration</p>
-              <p>
-                We declare that this invoice shows the actual price of the goods/services
-                described and that all particulars are true and correct under CGST Rules.
-              </p>
+            <div className="border-t border-border-subtle pt-2.5 space-y-2.5 text-[11px] text-muted-text">
+              {showBankDetails && (tpl?.bank_name || tpl?.bank_account_masked || tpl?.bank_ifsc) ? (
+                <div className="rounded-sm border border-border-subtle bg-muted/40 p-2.5 text-[11px]">
+                  <p className="font-semibold uppercase text-primary-text">
+                    Bank Details (NEFT / RTGS)
+                  </p>
+                  {tpl?.bank_name ? <p>Bank: {tpl.bank_name}</p> : null}
+                  {tpl?.bank_account_masked || tpl?.bank_ifsc ? (
+                    <p className="code-mono text-primary-text">
+                      {tpl?.bank_account_masked ? `A/c: ${tpl.bank_account_masked}` : ''}
+                      {tpl?.bank_account_masked && tpl?.bank_ifsc ? ' · ' : ''}
+                      {tpl?.bank_ifsc ? `IFSC: ${tpl.bank_ifsc}` : ''}
+                    </p>
+                  ) : null}
+                  {tpl?.bank_branch ? <p>Branch: {tpl.bank_branch}</p> : null}
+                </div>
+              ) : null}
+
+              <div>
+                <p className="font-semibold text-primary-text">
+                  {tpl?.terms_and_conditions ? 'Terms & Statutory Declaration' : 'Statutory Declaration'}
+                </p>
+                <p>
+                  {tpl?.terms_and_conditions ||
+                    'We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct under CGST Rules.'}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -437,11 +541,30 @@ export function TaxInvoicePrintView({ invoiceId, onBack }: TaxInvoicePrintViewPr
               </div>
             </div>
 
-            <div className="mt-8 border-t border-border-subtle pt-3 text-right">
-              <p className="text-[11.5px] font-semibold text-primary-text">
-                For {inv.seller_snapshot.legal_name}
-              </p>
-              <p className="mt-8 text-[11px] text-muted-text">Authorised Signatory</p>
+            <div className="mt-6 flex items-end justify-between gap-4 border-t border-border-subtle pt-3">
+              {canRenderUpiQr && upiQrSvg ? (
+                <div className="print-keep-together flex flex-col items-center rounded-sm border border-border-subtle p-1.5 text-center">
+                  <div
+                    className="h-[92px] w-[92px]"
+                    dangerouslySetInnerHTML={{ __html: upiQrSvg }}
+                  />
+                  <span className="mt-1 text-[9.5px] font-semibold uppercase tracking-wide text-primary-text">
+                    Scan to Pay via UPI
+                  </span>
+                  <span className="code-mono text-[9.5px] text-muted-text">
+                    {tpl?.upi_vpa}
+                  </span>
+                </div>
+              ) : (
+                <div />
+              )}
+
+              <div className="text-right">
+                <p className="text-[11.5px] font-semibold text-primary-text">
+                  For {inv.seller_snapshot.legal_name}
+                </p>
+                <p className="mt-10 text-[11px] text-muted-text">{signatoryTitle}</p>
+              </div>
             </div>
           </div>
         </div>

@@ -790,14 +790,14 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
             </CardHeader>
 
             <div className="table-scroll border-t border-border-row">
-              <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
-                <thead className="bg-table-header">
+              <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left text-[13px]">
+                <thead className="sticky top-0 z-10 bg-table-header">
                   {ocrTable.getHeaderGroups().map((hg) => (
-                    <tr key={hg.id} className="h-9 border-b border-border-row">
+                    <tr key={hg.id} className="min-h-9">
                       {hg.headers.map((h) => (
                         <th
                           key={h.id}
-                          className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
+                          className="border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
                         >
                           <ocrTable.FlexRender header={h} />
                         </th>
@@ -817,9 +817,9 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
                     </tr>
                   ) : (
                     ocrTable.getRowModel().rows.map((r) => (
-                      <tr key={r.id} className="h-14 border-b border-border-row hover:bg-row-hover">
+                      <tr key={r.id} className="h-14 hover:bg-row-hover">
                         {r.getAllCells().map((c) => (
-                          <td key={c.id} className="px-3 py-2 align-middle">
+                          <td key={c.id} className="border-b border-border-row px-3.5 py-2 align-middle">
                             <ocrTable.FlexRender cell={c} />
                           </td>
                         ))}
@@ -882,14 +882,14 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
           </CardHeader>
 
           <div className="table-scroll border-t border-border-row">
-            <table className="w-full min-w-[700px] border-collapse text-left text-[13px]">
-              <thead className="bg-table-header">
+            <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left text-[13px]">
+              <thead className="sticky top-0 z-10 bg-table-header">
                 {ruleTable.getHeaderGroups().map((hg) => (
-                  <tr key={hg.id} className="h-9 border-b border-border-row">
+                  <tr key={hg.id} className="min-h-9">
                     {hg.headers.map((h) => (
                       <th
                         key={h.id}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
+                        className="border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
                       >
                         <ruleTable.FlexRender header={h} />
                       </th>
@@ -909,9 +909,9 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
                   </tr>
                 ) : (
                   ruleTable.getRowModel().rows.map((r) => (
-                    <tr key={r.id} className="h-14 border-b border-border-row hover:bg-row-hover">
+                    <tr key={r.id} className="h-14 hover:bg-row-hover">
                       {r.getAllCells().map((c) => (
-                        <td key={c.id} className="px-3 py-2 align-middle">
+                        <td key={c.id} className="border-b border-border-row px-3.5 py-2 align-middle">
                           <ruleTable.FlexRender cell={c} />
                         </td>
                       ))}
@@ -965,14 +965,14 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
           </CardHeader>
 
           <div className="table-scroll border-t border-border-row">
-            <table className="w-full min-w-[740px] border-collapse text-left text-[13px]">
-              <thead className="bg-table-header">
+            <table className="w-max min-w-full table-auto border-separate border-spacing-0 text-left text-[13px]">
+              <thead className="sticky top-0 z-10 bg-table-header">
                 {recurringTable.getHeaderGroups().map((hg) => (
-                  <tr key={hg.id} className="h-9 border-b border-border-row">
+                  <tr key={hg.id} className="min-h-9">
                     {hg.headers.map((h) => (
                       <th
                         key={h.id}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
+                        className="border-b border-border-row bg-table-header px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-text"
                       >
                         <recurringTable.FlexRender header={h} />
                       </th>
@@ -992,9 +992,9 @@ export function AutomationPage({ onOpenVoucherXRay, onNotify }: AutomationPagePr
                   </tr>
                 ) : (
                   recurringTable.getRowModel().rows.map((r) => (
-                    <tr key={r.id} className="h-14 border-b border-border-row hover:bg-row-hover">
+                    <tr key={r.id} className="h-14 hover:bg-row-hover">
                       {r.getAllCells().map((c) => (
-                        <td key={c.id} className="px-3 py-2 align-middle">
+                        <td key={c.id} className="border-b border-border-row px-3.5 py-2 align-middle">
                           <recurringTable.FlexRender cell={c} />
                         </td>
                       ))}
