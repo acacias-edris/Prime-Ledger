@@ -18,10 +18,15 @@ import {
   type DemoResetResponse,
   getAuthToken,
   type LoginPayload,
+  markSessionActive,
   onUnauthorized,
   type RegisterPayload,
   setAuthToken,
 } from '../lib/auth'
+
+export interface AuthActionOptions {
+  deferCommit?: boolean
+}
 
 export interface AuthContextValue {
   user: AuthUser | null
@@ -30,9 +35,10 @@ export interface AuthContextValue {
   demoModeEnabled: boolean
   sessionNotice: string | null
   clearSessionNotice: () => void
-  login: (payload: LoginPayload) => Promise<AuthTokenResponse>
-  register: (payload: RegisterPayload) => Promise<AuthTokenResponse>
-  launchDemo: () => Promise<AuthTokenResponse>
+  commitAuthSession: (res: AuthTokenResponse) => void
+  login: (payload: LoginPayload, options?: AuthActionOptions) => Promise<AuthTokenResponse>
+  register: (payload: RegisterPayload, options?: AuthActionOptions) => Promise<AuthTokenResponse>
+  launchDemo: (options?: AuthActionOptions) => Promise<AuthTokenResponse>
   resetDemo: () => Promise<DemoResetResponse>
   logout: () => void
 }
@@ -59,10 +65,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null)
 
   useEffect(() => {
-    const unsubscribe = onUnauthorized(() => {
+    const unsubscribe = onUnauthorized((wasActiveSession) => {
       setUser(null)
       setIsLoading(false)
-      setSessionNotice('Your session expired. Sign in again or launch the demo.')
+      if (wasActiveSession) {
+        setSessionNotice('Your session expired. Sign in again or launch the demo.')
+      }
       queryClient.clear()
     })
     return unsubscribe
@@ -78,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .getMe()
       .then((me) => {
         if (cancelled) return
+        markSessionActive(true)
         setUser(me.user)
         setDemoModeEnabled(me.demo_mode_enabled)
         if (me.default_company_id !== null) {
@@ -93,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (cancelled) return
+        markSessionActive(false)
         clearAuthToken()
         setUser(null)
       })
@@ -107,37 +117,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const applyTokenResponse = useCallback(
-    (res: AuthTokenResponse): AuthTokenResponse => {
+    (res: AuthTokenResponse, options?: AuthActionOptions): AuthTokenResponse => {
       setAuthToken(res.access_token)
       persistActiveCompanyId(res.default_company_id)
       queryClient.clear()
       setSessionNotice(null)
-      setUser(res.user)
+      if (!options?.deferCommit) {
+        markSessionActive(true)
+        setUser(res.user)
+      }
       return res
     },
     [queryClient],
   )
 
+  const commitAuthSession = useCallback((res: AuthTokenResponse) => {
+    markSessionActive(true)
+    setUser(res.user)
+  }, [])
+
   const login = useCallback(
-    async (payload: LoginPayload) => {
+    async (payload: LoginPayload, options?: AuthActionOptions) => {
       const res = await authApi.login(payload)
-      return applyTokenResponse(res)
+      return applyTokenResponse(res, options)
     },
     [applyTokenResponse],
   )
 
   const register = useCallback(
-    async (payload: RegisterPayload) => {
+    async (payload: RegisterPayload, options?: AuthActionOptions) => {
       const res = await authApi.register(payload)
-      return applyTokenResponse(res)
+      return applyTokenResponse(res, options)
     },
     [applyTokenResponse],
   )
 
-  const launchDemo = useCallback(async () => {
-    const res = await authApi.demoLogin()
-    return applyTokenResponse(res)
-  }, [applyTokenResponse])
+  const launchDemo = useCallback(
+    async (options?: AuthActionOptions) => {
+      const res = await authApi.demoLogin()
+      return applyTokenResponse(res, options)
+    },
+    [applyTokenResponse],
+  )
 
   const resetDemo = useCallback(async () => {
     const res = await authApi.demoReset()
@@ -148,6 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient])
 
   const logout = useCallback(() => {
+    markSessionActive(false)
     clearAuthToken()
     persistActiveCompanyId(null)
     setUser(null)
@@ -167,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       demoModeEnabled,
       sessionNotice,
       clearSessionNotice,
+      commitAuthSession,
       login,
       register,
       launchDemo,
@@ -179,6 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       demoModeEnabled,
       sessionNotice,
       clearSessionNotice,
+      commitAuthSession,
       login,
       register,
       launchDemo,

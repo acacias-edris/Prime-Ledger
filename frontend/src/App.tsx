@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { CheckCircle2, Construction } from 'lucide-react'
 import type { AuditEntityType, VoucherDTO } from './lib/api'
 import { WORKSPACE_NAV_META, type VoucherType } from './lib/dummyData'
@@ -1090,37 +1091,64 @@ function AuthenticatedWorkspace({
   )
 }
 
+const AUTH_GATE_EASE = [0.16, 1, 0.3, 1] as const
+
 function AuthGate() {
   const { theme, toggleTheme } = useTheme()
   const { isAuthenticated, isLoading } = useAuth()
 
-  if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas px-4 text-primary-text">
-        <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface px-5 py-4 shadow-sm">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-accent-foreground text-[13px] font-bold">
-            LP
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {isLoading ? (
+        <motion.div
+          key="auth-loading"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: AUTH_GATE_EASE }}
+          className="flex min-h-screen items-center justify-center bg-canvas px-4 text-primary-text"
+        >
+          <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface px-5 py-4 shadow-sm">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-accent-foreground text-[13px] font-bold">
+              LP
+            </div>
+            <div>
+              <p className="text-[14px] font-semibold text-primary-text">LedgerPrime</p>
+              <p className="text-[12px] text-muted-text">Verifying session…</p>
+            </div>
           </div>
-          <div>
-            <p className="text-[14px] font-semibold text-primary-text">LedgerPrime</p>
-            <p className="text-[12px] text-muted-text">Verifying session…</p>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (!isAuthenticated) {
-    return <AuthPage theme={theme} onToggleTheme={toggleTheme} />
-  }
-
-  return <AuthenticatedWorkspace theme={theme} onToggleTheme={toggleTheme} />
+        </motion.div>
+      ) : !isAuthenticated ? (
+        <motion.div
+          key="auth-page"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: AUTH_GATE_EASE }}
+        >
+          <AuthPage theme={theme} onToggleTheme={toggleTheme} />
+        </motion.div>
+      ) : (
+        <motion.div
+          key="auth-workspace"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: AUTH_GATE_EASE }}
+        >
+          <AuthenticatedWorkspace theme={theme} onToggleTheme={toggleTheme} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AuthGate />
-    </AuthProvider>
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        <AuthGate />
+      </AuthProvider>
+    </MotionConfig>
   )
 }

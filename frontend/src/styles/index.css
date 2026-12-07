@@ -30,6 +30,12 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-ring-focus: var(--ring-focus);
 
+  --color-auth-stage: var(--auth-stage-bg);
+  --color-auth-stage-surface: var(--auth-stage-surface);
+  --color-auth-stage-border: var(--auth-stage-border);
+  --color-auth-stage-text: var(--auth-stage-text);
+  --color-auth-stage-muted: var(--auth-stage-muted);
+
   --color-success: var(--status-success);
   --color-success-bg: var(--status-success-bg);
   --color-warning: var(--status-warning);
@@ -233,6 +239,30 @@
 /* Touch devices: hide keyboard shortcut affordances & desktop density toggles */
 .touch-only-hint {
   display: none;
+}
+
+/* Atmospheric Architectural Ledger Canvas (AuthPage) */
+.auth-ledger-grid {
+  background-image:
+    linear-gradient(to right, var(--auth-stage-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--auth-stage-grid) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 88% 80% at 50% 45%, black 38%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 80% at 50% 45%, black 38%, transparent 100%);
+}
+
+.auth-radial-spotlight {
+  background: radial-gradient(
+    520px circle at var(--mx, 50%) var(--my, 40%),
+    color-mix(in srgb, var(--accent-primary) 16%, transparent),
+    transparent 70%
+  );
+}
+
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .auth-radial-spotlight {
+    display: none;
+  }
 }
 @media (hover: none) and (pointer: coarse) {
   .kbd-chip,

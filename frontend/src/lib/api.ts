@@ -491,7 +491,7 @@ export async function authorizedFetch(
     ...init,
     headers,
   })
-  if (res.status === 401) {
+  if (res.status === 401 && headers.has('Authorization')) {
     emitUnauthorized()
   }
   return res

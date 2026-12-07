@@ -307,18 +307,23 @@ async def test_m7_security_guards_crypto_redaction_and_rate_limits(
     assert decrypt_secret(cipher) == "sk_test_ledgerprime_secret_9876"
     assert mask_secret_hint("sk_test_ledgerprime_secret_9876") == "••••9876"
 
-    # 2. PII & credential redaction
+    # 2. PII & credential redaction (including multi-value Cookie/Set-Cookie headers)
     raw_log = (
         "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig\n"
-        "Cookie: session=abc123\n"
+        "Cookie: ledgerprime_session=eyJhbGciOiJIUzI1NiJ9.abc123; csrf_token=super-secret-xyz\n"
+        "Set-Cookie: session_id=topsecret; HttpOnly; SameSite=Strict\n"
         "gstin=29AABCU9603R1ZM pan=AABCU9603R phone=+919876543210"
     )
     scrubbed = redact_sensitive_text(raw_log)
     assert "eyJhbGciOiJIUzI1NiJ9" not in scrubbed
-    assert "session=abc123" not in scrubbed
+    assert "ledgerprime_session" not in scrubbed
+    assert "csrf_token" not in scrubbed
+    assert "super-secret-xyz" not in scrubbed
+    assert "topsecret" not in scrubbed
     assert "29AABCU9603R1ZM" not in scrubbed
     assert "AABCU9603R" not in scrubbed
     assert "9876543210" not in scrubbed
+    assert "[REDACTED]" in scrubbed
     assert "[REDACTED_GSTIN]" in scrubbed
     assert "[REDACTED_PAN]" in scrubbed
     assert "[REDACTED_PHONE]" in scrubbed

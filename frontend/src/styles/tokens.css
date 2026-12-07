@@ -30,6 +30,14 @@
   --accent-foreground: #ffffff;
   --ring-focus: #1d4ed8;
 
+  /* Auth Showcase Stage */
+  --auth-stage-bg: #0b2239;
+  --auth-stage-surface: rgba(255, 255, 255, 0.06);
+  --auth-stage-border: rgba(148, 163, 184, 0.22);
+  --auth-stage-grid: rgba(148, 163, 184, 0.11);
+  --auth-stage-text: #f8fafc;
+  --auth-stage-muted: #94a3b8;
+
   /* On-Primary Chip Tokens (WCAG AA >= 4.5:1 on --accent-primary) */
   --kbd-on-primary-bg: rgba(255, 255, 255, 0.16);
   --kbd-on-primary-border: rgba(255, 255, 255, 0.42);
@@ -142,6 +150,14 @@
   --accent-primary-hover: #7cc2ee;
   --accent-foreground: #06243a;
   --ring-focus: #7dd3fc;
+
+  /* Auth Showcase Stage (Dark Mode) */
+  --auth-stage-bg: #070b10;
+  --auth-stage-surface: rgba(255, 255, 255, 0.04);
+  --auth-stage-border: rgba(51, 65, 85, 0.55);
+  --auth-stage-grid: rgba(148, 163, 184, 0.08);
+  --auth-stage-text: #f1f5f9;
+  --auth-stage-muted: #94a3b8;
 
   --kbd-on-primary-bg: rgba(6, 36, 58, 0.14);
   --kbd-on-primary-border: rgba(6, 36, 58, 0.36);

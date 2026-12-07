@@ -1,11 +1,33 @@
 # Task State (Session Handoff Bridge)
 
-- **Last Updated:** 2026-12-07 21:05 IST
-- **Active Milestone:** Milestone 8 — JWT Auth & Tenant ACLs (`F1`/`F11`), Portfolio Demo Sandbox, M7 Hardening, Neon Postgres + RLS Migration, Encrypted Backup CLI & Cloudflare/Render Deployment Manifests
-- **Status:** Milestone 8 Built - Ready for Final Security Audit, Visual QA #3 & Cloud Deploy (**99 Passed / 1 Live-Neon Postgres Skipped · 0 ESLint Errors/Warnings · Clean `tsc` & `vite build`**)
+- **Last Updated:** 2026-12-07 22:16 IST
+- **Active Milestone:** Milestone 8 — Full-Bleed Split-Screen `AuthPage` Redesign & Auth-to-App Transition (`motion/react` + `DESIGN_SYSTEM.md`)
+- **Status:** Full-Bleed Split-Screen AuthPage Verified Complete (**0 ESLint Errors/Warnings · Clean `tsc --noEmit` & `vite build` · Zero Raw Hex in `.tsx`**)
 - **Next Step:** Run Final Security Audit & Visual QA #3 (`AuthPage` + Interactive Demo Banner + authenticated flows at `1440×900` & `390×844` Light/Dark), then run live Neon `@pytest.mark.postgres` parity gate (`DEPLOYMENT.md` §1.3) and deploy Render + Cloudflare Pages.
 - **Last Account / Tool Used:** Local Linux Mint Workspace
 - **Git / Sync Status:** Uncommitted Milestones 2–8 changes in working tree on `main`; `*.db`, `*.db-journal`, `*.db-wal`, `*.db-shm`, and `uploads/` ignored in [.gitignore](file:///home/acacia/projects/ledgerprime/.gitignore)
+
+---
+
+## AuthPage Full-Bleed Split-Screen Redesign Summary (Post-M8 Polish)
+
+### Exact Verification Output
+- **Frontend Verification (`cd frontend && npx eslint . -f json --max-warnings 0 && npx tsc --noEmit && npm run build`):**
+  - `npx eslint . -f json --max-warnings 0`: Exited `0` (0 errors, 0 warnings across all files).
+  - `npx tsc --noEmit`: Exited `0`.
+  - `npm run build`: Exited `0` (`✓ built in 14.18s`; `3000 modules transformed`; `dist/index.html` `1.43 kB`, `dist/assets/index-Ctgo0jIM.css` `64.35 kB`, `dist/assets/vendor-icons-Boj8J2Pi.js` `32.05 kB`, `dist/assets/vendor-zod-CSrThv6I.js` `90.77 kB`, `dist/assets/vendor-CnYBjFaQ.js` `567.24 kB`, `dist/assets/index-BKDA4U4K.js` `728.95 kB`).
+- **Design System & Token Hygiene Audit (`grep -rnE "#[0-9a-fA-F]{3,8}\b"`):**
+  - `NO_RAW_HEX_COLORS` across [src/features/auth/](file:///home/acacia/projects/ledgerprime/frontend/src/features/auth/AuthPage.tsx) (plus [useAuth.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useAuth.ts) and [api.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/api.ts)).
+
+### Completed / Modified Files
+- [tokens.css](file:///home/acacia/projects/ledgerprime/frontend/src/styles/tokens.css) & [index.css](file:///home/acacia/projects/ledgerprime/frontend/src/styles/index.css): Added `--auth-stage-bg`, `--auth-stage-surface`, `--auth-stage-border`, `--auth-stage-grid`, `--auth-stage-text`, and `--auth-stage-muted` for Light (`#0B2239`) and Dark (`#070B10`) modes, mapped them in `@theme inline`, and updated `.auth-ledger-grid` (`32px × 32px` radial-masked grid) and `.auth-radial-spotlight`.
+- [auth.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/auth.ts), [api.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/api.ts) & [useAuth.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useAuth.ts): Added `markSessionActive()` tracking + `Authorization`-header guard on `401` handling so `"Your session expired"` only appears when an active authenticated session encounters an unexpected `401` (never on clean first visits, stale initial bootstrap tokens, or after intentional `logout()`).
+- [AuthInteractivePreview.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/auth/AuthInteractivePreview.tsx): Framed the interactive preview inside a desktop window chrome (`Bharat Hardware & Exports · 09AABCB1234F1Z5`), updated `F8 GST Split` to animate unused tax rows out via `AnimatePresence` (`CGST 9% + SGST 9%` ↔ `IGST 18%`), and wired the 4 tactile shortcut chips (`F8 GST Split`, `F7 Dr = Cr`, `Alt+Q Edit Log`, `Ctrl+E Excel`) to switch preview tabs with spring feedback.
+- [AuthPage.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/auth/AuthPage.tsx): Converted the auth screen to a full-bleed `100vw × min-h-screen` 58/42 asymmetric split (`lg:grid-cols-[minmax(0,1.35fr)_minmax(440px,1fr)]`) with the deep ink-navy showcase stage + 4-item proof bar on the left, clean full-height auth rail without redundant outer card chrome on the right, and mobile-first ordering (`order-1 lg:order-2` with compact navy brand banner).
+
+### Beginner Architecture Summary (Full-Bleed Split-Screen Auth)
+- **Asymmetric Showcase & Clean Auth Rail ([tokens.css](file:///home/acacia/projects/ledgerprime/frontend/src/styles/tokens.css), [AuthPage.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/auth/AuthPage.tsx), [AuthInteractivePreview.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/auth/AuthInteractivePreview.tsx)):** Desktop visitors get a full-viewport 58/42 split where the dark ink-navy left stage anchors brand authority (`LP`, `32px` hairline ledger grid, rAF cursor spotlight, framed interactive GST/Double-Entry/Edit-Log window, and mono capability bar) while the right `bg-surface` rail frames the Demo Sandbox CTA and Sign In / Invite Sign Up forms directly without nested box clutter. On `< lg` mobile, the auth rail + compact navy header render first so the primary CTA sits cleanly above the fold.
+- **Session-Expiry Guard ([auth.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/auth.ts), [api.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/api.ts), [useAuth.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useAuth.ts)):** `lib/auth.ts` tracks whether a session was genuinely active (`markSessionActive(true)` after login/demo/`/me`, cleared synchronously in `logout()`), and `authorizedFetch` only triggers `emitUnauthorized()` when an `Authorization` header was actually sent—preventing spurious "Your session expired" alerts on first visit or sign-out.
 
 ---
 

@@ -38,8 +38,13 @@ export function clearAuthToken(): void {
   }
 }
 
-type UnauthorizedListener = () => void
+type UnauthorizedListener = (wasActiveSession: boolean) => void
 const unauthorizedListeners = new Set<UnauthorizedListener>()
+let activeAuthenticatedSession = false
+
+export function markSessionActive(active: boolean): void {
+  activeAuthenticatedSession = active
+}
 
 export function onUnauthorized(listener: UnauthorizedListener): () => void {
   unauthorizedListeners.add(listener)
@@ -49,9 +54,11 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
 }
 
 export function emitUnauthorized(): void {
+  const wasActiveSession = activeAuthenticatedSession
+  activeAuthenticatedSession = false
   clearAuthToken()
   for (const listener of unauthorizedListeners) {
-    listener()
+    listener(wasActiveSession)
   }
 }
 

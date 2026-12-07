@@ -21,7 +21,7 @@ MAX_DEMO_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB Neon storage protection for demo
 # Compiled PII & credential scrubbers (GSTIN must run before PAN since GSTIN embeds a PAN)
 _BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
 _COOKIE_HDR_RE = re.compile(
-    r"((?:Set-Cookie|Cookie)\s*[:=]\s*)[^\r\n;]+", re.IGNORECASE
+    r"((?:Set-Cookie|Cookie)\s*[:=]\s*)[^\r\n]+", re.IGNORECASE
 )
 _GSTIN_RE = re.compile(
     r"\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b"

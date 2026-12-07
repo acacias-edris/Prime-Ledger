@@ -12,6 +12,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize
   loading?: boolean
   leftIcon?: ReactNode
+  rightIcon?: ReactNode
   shortcut?: string
   revealShortcutOnHover?: boolean
 }
@@ -39,6 +40,7 @@ export function Button({
   loading = false,
   disabled,
   leftIcon,
+  rightIcon,
   shortcut,
   revealShortcutOnHover = false,
   className,
@@ -68,7 +70,17 @@ export function Button({
       ) : (
         leftIcon
       )}
-      {children ? <span>{children}</span> : null}
+      {children ? (
+        <span
+          className={cn(
+            'inline-flex items-center justify-center',
+            size === 'sm' ? 'gap-1.5' : 'gap-2',
+          )}
+        >
+          {children}
+        </span>
+      ) : null}
+      {!loading ? rightIcon : null}
       {shortcut && !loading ? (
         <Kbd
           variant={variant === 'primary' ? 'on-accent' : 'default'}
