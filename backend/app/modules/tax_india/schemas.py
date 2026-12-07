@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.money import ZERO, MoneyInput, MoneyStr
 from app.models.gst import HsnSacType
+from app.models.gst_recon import GstFilingStatus, GstPortalSnapshotType
 from app.models.invoicing import InvoiceStatus, InvoiceType, SupplyType
 from app.models.tax_compliance import (
     Gstr2bDocCategory,
@@ -667,3 +668,308 @@ class Form26qScheduleResponse(BaseModel):
     total_gross: MoneyStr
     total_tds: MoneyStr
     sec_206aa_count: int
+
+
+# ---------------------------------------------------------------------------
+# Milestone 7A: YTD GST Recon, Portal Snapshots, GSTR-2A, GSTR-9/9C & CA Board
+# ---------------------------------------------------------------------------
+
+
+class PortalSnapshotUpsertRequest(BaseModel):
+    snapshot_type: GstPortalSnapshotType
+    filing_status: GstFilingStatus | None = None
+    filing_date: date | None = None
+    arn: str | None = Field(default=None, max_length=32)
+    outward_taxable: MoneyInput = ZERO
+    outward_igst: MoneyInput = ZERO
+    outward_cgst: MoneyInput = ZERO
+    outward_sgst: MoneyInput = ZERO
+    outward_cess: MoneyInput = ZERO
+    itc_igst: MoneyInput = ZERO
+    itc_cgst: MoneyInput = ZERO
+    itc_sgst: MoneyInput = ZERO
+    itc_cess: MoneyInput = ZERO
+    cash_ledger_balance: MoneyInput = ZERO
+    credit_ledger_balance: MoneyInput = ZERO
+    liability_ledger_balance: MoneyInput = ZERO
+    gstn_json: dict[str, Any] | None = None
+
+
+class GstPortalSnapshotRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    company_id: int
+    fiscal_year_id: int
+    period_mmyyyy: str
+    snapshot_type: GstPortalSnapshotType
+    filing_status: GstFilingStatus
+    filing_date: date | None
+    arn: str | None
+    outward_taxable: MoneyStr
+    outward_igst: MoneyStr
+    outward_cgst: MoneyStr
+    outward_sgst: MoneyStr
+    outward_cess: MoneyStr
+    itc_igst: MoneyStr
+    itc_cgst: MoneyStr
+    itc_sgst: MoneyStr
+    itc_cess: MoneyStr
+    cash_ledger_balance: MoneyStr
+    credit_ledger_balance: MoneyStr
+    liability_ledger_balance: MoneyStr
+    updated_at: datetime
+
+
+class Gstr2aImportResponse(BaseModel):
+    period_mmyyyy: str
+    imported_count: int
+    updated_count: int
+    total_records: int
+    total_taxable: MoneyStr
+    total_igst: MoneyStr
+    total_cgst: MoneyStr
+    total_sgst: MoneyStr
+    total_cess: MoneyStr
+    total_tax: MoneyStr
+
+
+class YtdReconMonthRow(BaseModel):
+    period_mmyyyy: str
+    month_label: str
+    books_outward_taxable: MoneyStr
+    books_outward_tax: MoneyStr
+    gstr1_taxable: MoneyStr
+    gstr1_tax: MoneyStr
+    gstr1_status: GstFilingStatus
+    gstr3b_outward_taxable: MoneyStr
+    gstr3b_outward_tax: MoneyStr
+    gstr3b_status: GstFilingStatus
+    diff_books_vs_1_tax: MoneyStr
+    diff_1_vs_3b_tax: MoneyStr
+    drc_01b_risk: bool
+    books_itc_total: MoneyStr
+    gstr2b_itc_total: MoneyStr
+    gstr2a_itc_total: MoneyStr
+    gstr3b_itc_total: MoneyStr
+    diff_3b_vs_2b_itc: MoneyStr
+    diff_books_vs_2b_itc: MoneyStr
+    drc_01c_risk: bool
+    late_filer_count: int = 0
+
+
+class YtdReconTotalsRow(BaseModel):
+    books_outward_taxable: MoneyStr
+    books_outward_tax: MoneyStr
+    gstr1_taxable: MoneyStr
+    gstr1_tax: MoneyStr
+    gstr3b_outward_taxable: MoneyStr
+    gstr3b_outward_tax: MoneyStr
+    diff_books_vs_1_tax: MoneyStr
+    diff_1_vs_3b_tax: MoneyStr
+    books_itc_total: MoneyStr
+    gstr2b_itc_total: MoneyStr
+    gstr2a_itc_total: MoneyStr
+    gstr3b_itc_total: MoneyStr
+    diff_3b_vs_2b_itc: MoneyStr
+    diff_books_vs_2b_itc: MoneyStr
+
+
+class LateFiler2aItem(BaseModel):
+    period_mmyyyy: str
+    supplier_gstin: str
+    supplier_name: str | None
+    invoice_number: str
+    invoice_date: date
+    taxable_value: MoneyStr
+    total_itc: MoneyStr
+    counterparty_filing_status: str
+    gstr1_filing_date: date | None
+    reason: str
+
+
+class PortalLedgerMirrorHead(BaseModel):
+    head: str
+    portal_balance: MoneyStr
+    books_gl_balance: MoneyStr
+    variance: MoneyStr
+    status: Literal["NO_SNAPSHOT", "MATCHED", "VARIANCE"]
+
+
+class PortalLedgerMirrorRead(BaseModel):
+    snapshot_period: str | None = None
+    cash: PortalLedgerMirrorHead
+    credit: PortalLedgerMirrorHead
+    liability: PortalLedgerMirrorHead
+
+
+class YtdGstReconResponse(BaseModel):
+    company_id: int
+    company_gstin: str | None
+    fiscal_year_id: int
+    fiscal_year_label: str
+    months: list[YtdReconMonthRow]
+    ytd_totals: YtdReconTotalsRow
+    drc_01b_risk_months: list[str]
+    drc_01c_risk_months: list[str]
+    late_filing_2a_only: list[LateFiler2aItem]
+    portal_ledger_mirror: PortalLedgerMirrorRead
+
+
+class Gstr9SupplyRow(BaseModel):
+    section: str
+    description: str
+    taxable_value: MoneyStr = ZERO
+    igst: MoneyStr = ZERO
+    cgst: MoneyStr = ZERO
+    sgst: MoneyStr = ZERO
+    cess: MoneyStr = ZERO
+    total_tax: MoneyStr = ZERO
+
+
+class Gstr9Table4Read(BaseModel):
+    rows: list[Gstr9SupplyRow]
+    subtotal_4n: Gstr9SupplyRow
+    net_taxable_excluding_rcm: MoneyStr
+
+
+class Gstr9Table5Read(BaseModel):
+    rows: list[Gstr9SupplyRow]
+    subtotal_taxable: MoneyStr
+    annual_turnover_5n: MoneyStr
+
+
+class Gstr9Table6Read(BaseModel):
+    table_6_source: Literal["GSTR3B_SNAPSHOTS", "BOOKS_FALLBACK"]
+    row_6a_gstr3b_itc: TaxHeadsRead
+    row_6b_inward_non_rcm: TaxHeadsRead
+    row_6c_6d_inward_rcm: TaxHeadsRead
+    row_6o_total_itc_availed: TaxHeadsRead
+
+
+class Gstr9Table7Read(BaseModel):
+    sec_17_5_blocked: TaxHeadsRead
+    sec_17_5_blocked_total: MoneyStr
+    purchase_dn_reversals: TaxHeadsRead
+    total_reversals_7i: TaxHeadsRead
+    net_itc_available_7j: TaxHeadsRead
+
+
+class Gstr9Table8Read(BaseModel):
+    gstr2b_itc_8a: MoneyStr
+    gstr2a_total_itc: MoneyStr
+    table_6b_itc_8b: MoneyStr
+    availed_next_fy_8c: MoneyStr = ZERO
+    difference_8d: MoneyStr
+
+
+class Gstr9Table9Row(BaseModel):
+    head: str
+    tax_payable: MoneyStr
+    paid_through_itc: MoneyStr
+    paid_in_cash: MoneyStr
+
+
+class Gstr9Table17HsnRow(BaseModel):
+    hsn_code: str
+    uqc: str
+    gst_rate: MoneyStr
+    total_quantity: MoneyStr
+    taxable_value: MoneyStr
+    igst: MoneyStr
+    cgst: MoneyStr
+    sgst: MoneyStr
+    cess: MoneyStr
+
+
+class Gstr9BodyRead(BaseModel):
+    table_4: Gstr9Table4Read
+    table_5: Gstr9Table5Read
+    table_6: Gstr9Table6Read
+    table_7: Gstr9Table7Read
+    table_8: Gstr9Table8Read
+    table_9: list[Gstr9Table9Row]
+    table_17_hsn: list[Gstr9Table17HsnRow]
+
+
+class Gstr9CReconTable5Read(BaseModel):
+    audited_turnover_pnl: MoneyStr
+    adjustments_5b_to_5o: MoneyStr = ZERO
+    adjusted_turnover: MoneyStr
+    gstr9_turnover: MoneyStr
+    unreconciled_turnover: MoneyStr
+
+
+class Gstr9CReconTable9Row(BaseModel):
+    rate_label: str
+    books_tax_payable: MoneyStr
+    gstr9_tax_paid: MoneyStr
+    unreconciled_tax: MoneyStr
+
+
+class Gstr9CReconTable12Read(BaseModel):
+    itc_per_books: MoneyStr
+    itc_per_gstr9: MoneyStr
+    unreconciled_itc: MoneyStr
+
+
+class Gstr9CBodyRead(BaseModel):
+    table_5: Gstr9CReconTable5Read
+    table_9: list[Gstr9CReconTable9Row]
+    table_12: Gstr9CReconTable12Read
+
+
+class Gstr9AnnualResponse(BaseModel):
+    company_id: int
+    company_name: str
+    company_gstin: str | None
+    fiscal_year_id: int
+    fiscal_year_label: str
+    from_date: date
+    to_date: date
+    gstr9: Gstr9BodyRead
+    gstr9c: Gstr9CBodyRead
+
+
+class CaCompliancePillarRead(BaseModel):
+    status: Literal["FILED", "IN_PROGRESS", "PENDING", "OVERDUE"]
+    due_date: date
+    filing_date: date | None = None
+    arn_or_ref: str | None = None
+    days_delta: int
+    note: str | None = None
+
+
+class TimeBarAlertRead(BaseModel):
+    return_type: Literal["GSTR1", "GSTR3B"]
+    period_mmyyyy: str
+    due_date: date
+    time_bar_date: date
+    days_remaining: int
+    severity: Literal["TIME_BARRED", "APPROACHING_3YR_BAR"]
+
+
+class CaCompanyComplianceRow(BaseModel):
+    company_id: int
+    company_name: str
+    gstin: str | None
+    state_code: str
+    gstr1: CaCompliancePillarRead
+    ims: CaCompliancePillarRead
+    gstr3b: CaCompliancePillarRead
+    tds_281: CaCompliancePillarRead
+    time_bar_alerts: list[TimeBarAlertRead]
+
+
+class CaComplianceSummaryCounts(BaseModel):
+    total_companies: int
+    fully_filed: int
+    overdue_returns: int
+    time_bar_warnings: int
+
+
+class CaComplianceBoardResponse(BaseModel):
+    period_mmyyyy: str
+    as_of_date: date
+    summary_counts: CaComplianceSummaryCounts
+    companies: list[CaCompanyComplianceRow]

@@ -1,13 +1,18 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRightLeft,
+  BarChart3,
+  Building2,
   Calendar,
+  ClipboardCheck,
   FileCheck2,
   FileSpreadsheet,
   GitCompareArrows,
   Landmark,
   Percent,
 } from 'lucide-react'
+import { setActiveCompanyId } from '../../lib/api'
 import { useCompanyContext } from '../../hooks/useAccounting'
 import type { DraftPurchasePayloadDTO } from '../../hooks/useIndiaTax'
 import { Badge } from '../../components/ui/Badge'
@@ -16,8 +21,19 @@ import { Gstr2bImsTab } from './Gstr2bImsTab'
 import { Gstr3bSetoffTab } from './Gstr3bSetoffTab'
 import { EinvoiceTab } from './EinvoiceTab'
 import { TdsComplianceTab } from './TdsComplianceTab'
+import { YtdGstReconTab } from './YtdGstReconTab'
+import { Gstr9AnnualTab } from './Gstr9AnnualTab'
+import { CaComplianceBoardTab } from './CaComplianceBoardTab'
 
-export type IndiaTaxTab = 'gstr1' | 'gstr2b' | 'gstr3b' | 'einvoice' | 'tds'
+export type IndiaTaxTab =
+  | 'gstr1'
+  | 'gstr2b'
+  | 'gstr3b'
+  | 'einvoice'
+  | 'tds'
+  | 'ytd-recon'
+  | 'gstr9'
+  | 'ca-board'
 
 const PERIOD_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '042026', label: 'Apr 2026 (042026)' },
@@ -44,6 +60,9 @@ const TABS: Array<{
   { id: 'gstr3b', label: 'GSTR-3B Set-Off', icon: ArrowRightLeft },
   { id: 'einvoice', label: 'E-Invoice INV-01', icon: FileCheck2 },
   { id: 'tds', label: 'TDS & Form 26Q', icon: Percent },
+  { id: 'ytd-recon', label: 'YTD Recon', icon: BarChart3 },
+  { id: 'gstr9', label: 'GSTR-9 / 9C', icon: ClipboardCheck },
+  { id: 'ca-board', label: 'CA Board', icon: Building2 },
 ]
 
 export interface ComplianceHubPageProps {
@@ -61,8 +80,16 @@ export function ComplianceHubPage({
   onNavigateTrialBalance,
   onNotify,
 }: ComplianceHubPageProps) {
+  const queryClient = useQueryClient()
   const companyQuery = useCompanyContext()
   const [period, setPeriod] = useState('112026')
+
+  const handleSwitchCompanyAndOpenYtd = (companyId: number, companyName: string) => {
+    setActiveCompanyId(companyId)
+    void queryClient.invalidateQueries()
+    onChangeTab('ytd-recon')
+    onNotify(`Switched active company to ${companyName} & opened YTD GST Recon.`)
+  }
 
   return (
     <div className="space-y-4">
@@ -151,6 +178,16 @@ export function ComplianceHubPage({
         ) : null}
         {activeTab === 'einvoice' ? <EinvoiceTab period={period} onNotify={onNotify} /> : null}
         {activeTab === 'tds' ? <TdsComplianceTab period={period} onNotify={onNotify} /> : null}
+        {activeTab === 'ytd-recon' ? (
+          <YtdGstReconTab defaultPeriod={period} onNotify={onNotify} />
+        ) : null}
+        {activeTab === 'gstr9' ? <Gstr9AnnualTab onNotify={onNotify} /> : null}
+        {activeTab === 'ca-board' ? (
+          <CaComplianceBoardTab
+            defaultPeriod={period}
+            onSwitchCompanyAndOpenYtd={handleSwitchCompanyAndOpenYtd}
+          />
+        ) : null}
       </div>
     </div>
   )

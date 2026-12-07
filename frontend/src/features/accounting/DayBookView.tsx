@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Ban, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search, Sparkles } from 'lucide-react'
+import { Ban, Download, FileSpreadsheet, History, Pencil, Printer, RotateCcw, Search, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { ApiVoucherStatus, ApiVoucherType, VoucherDTO } from '../../lib/api'
 import type { VoucherType } from '../../lib/dummyData'
@@ -9,6 +9,8 @@ import {
   formatDisplayDate,
 } from '../../lib/format'
 import { useCancelVoucher, useDayBook } from '../../hooks/useAccounting'
+import { useReportExportShortcut } from '../../hooks/useReporting'
+import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import {
@@ -44,8 +46,11 @@ export function DayBookView({
   const [voucherType, setVoucherType] = useState<'' | ApiVoucherType>('')
   const [statusFilter, setStatusFilter] = useState<'' | ApiVoucherStatus>('')
   const [search, setSearch] = useState('')
+  const [exportOpen, setExportOpen] = useState(false)
   const [internalSelectedId, setInternalSelectedId] = useState<number | null>(null)
   const selectedId = selectedVoucherId !== undefined ? selectedVoucherId : internalSelectedId
+
+  useReportExportShortcut(true, () => setExportOpen(true))
 
   const dayBookQuery = useDayBook({
     from_date: fromDate || undefined,
@@ -238,6 +243,14 @@ export function DayBookView({
         <div className="flex items-center gap-2 print:hidden">
           <Button variant="primary" onClick={() => onOpenVoucher('JOURNAL')} shortcut="F7">
             New Entry
+          </Button>
+          <Button
+            variant="secondary"
+            shortcut="Ctrl+E"
+            leftIcon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
           </Button>
           <Button
             variant="secondary"
@@ -477,6 +490,22 @@ export function DayBookView({
           </div>
         </Card>
       ) : null}
+
+      <ExportConfigDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        reportType="DAY_BOOK"
+        reportTitle="Day Book Register"
+        defaultPreset="CA_AUDIT_DETAILED"
+        context={{
+          from_date: fromDate || null,
+          to_date: toDate || null,
+          voucher_type: voucherType || null,
+          status: statusFilter || null,
+          search: search.trim() || null,
+        }}
+        onSuccess={onNotify}
+      />
     </div>
   )
 }

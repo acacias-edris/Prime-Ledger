@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { FileSpreadsheet, Plus, Search } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { toScaledInt } from '../../lib/decimal'
 import { formatCurrency } from '../../lib/format'
 import type { AccountNature, LedgerDTO } from '../../lib/api'
 import { useAccountGroups, useLedgers } from '../../hooks/useAccounting'
+import { useAuditPackExport } from '../../hooks/useReporting'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader } from '../../components/ui/Card'
@@ -44,6 +45,20 @@ export function ChartOfAccountsView({
     group_id: groupFilter ? Number(groupFilter) : undefined,
     search: searchText.trim() || undefined,
   })
+  const auditPackMutation = useAuditPackExport()
+
+  const handleExportAuditPack = async () => {
+    try {
+      const filename = await auditPackMutation.mutateAsync({
+        group_id: groupFilter ? Number(groupFilter) : undefined,
+        include_narration: true,
+        include_zero_ledgers: false,
+      })
+      onNotify(`Exported ${filename}`)
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to export Audit Pack workbook.')
+    }
+  }
 
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
   const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
@@ -198,6 +213,16 @@ export function ChartOfAccountsView({
                 </option>
               ))}
             </select>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={auditPackMutation.isPending}
+              leftIcon={<FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />}
+              onClick={() => void handleExportAuditPack()}
+            >
+              Export Audit Pack (.xlsx)
+            </Button>
           </div>
 
           <div className="relative w-full sm:w-64">

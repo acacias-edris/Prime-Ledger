@@ -282,7 +282,7 @@ export function DataTable<TData extends object>({
           </tbody>
 
           {footer && !loading && rows.length > 0 ? (
-            <tfoot className="sticky bottom-0 z-[var(--z-sticky)] bg-row-group">
+            <tfoot className="sticky bottom-0 z-[calc(var(--z-sticky)+2)] bg-row-group shadow-[0_2px_0_0_var(--bg-row-group)] [&_td]:bg-row-group">
               {footer}
             </tfoot>
           ) : null}

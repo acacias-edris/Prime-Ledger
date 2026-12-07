@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   ChevronDown,
+  Columns3,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
@@ -116,6 +117,12 @@ const APP_NAV_ITEMS: readonly NavItem[] = [
     label: 'Balance Sheet',
     section: 'core',
     icon: <FileSpreadsheet className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+  },
+  {
+    id: 'columnar-register',
+    label: 'Columnar Register',
+    section: 'core',
+    icon: <Columns3 className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />,
   },
   {
     id: 'banking',
@@ -518,7 +525,7 @@ export function AppShell({
         ) : null}
 
         {/* Workspace Canvas */}
-        <main className="w-full max-w-[1360px] flex-1 px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-6 print:max-w-none print:p-0">
+        <main className="w-full flex-1 px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-6 print:p-0">
           {children}
         </main>
 

@@ -36,6 +36,10 @@ import { BankingReconWorkbench } from './features/banking/BankingReconWorkbench'
 import { QUICK_ADD_RECON_FORM_ID } from './features/banking/ReconContextInspector'
 import { ComplianceHubPage, type IndiaTaxTab } from './features/tax/ComplianceHubPage'
 import { AutomationPage } from './features/automation/AutomationPage'
+import {
+  ColumnarRegisterView,
+  type ColumnarRegisterInitialState,
+} from './features/reports/ColumnarRegisterView'
 import { XRayDrawer } from './components/XRayDrawer'
 import type { DraftPurchasePayloadDTO } from './hooks/useIndiaTax'
 
@@ -140,7 +144,16 @@ function parseLocationRoute(): ParsedRoute {
   }
   if (path === '/tax' || path.startsWith('/tax/')) {
     const seg = path.replace('/tax/', '') as IndiaTaxTab
-    const validTabs: IndiaTaxTab[] = ['gstr1', 'gstr2b', 'gstr3b', 'einvoice', 'tds']
+    const validTabs: IndiaTaxTab[] = [
+      'gstr1',
+      'gstr2b',
+      'gstr3b',
+      'einvoice',
+      'tds',
+      'ytd-recon',
+      'gstr9',
+      'ca-board',
+    ]
     return {
       nav: 'tax',
       invoiceType: 'SALES',
@@ -159,6 +172,7 @@ function parseLocationRoute(): ParsedRoute {
     '/trial-balance': 'trial-balance',
     '/profit-loss': 'profit-loss',
     '/balance-sheet': 'balance-sheet',
+    '/columnar-register': 'columnar-register',
     '/audit-trail': 'audit-trail',
     '/automation': 'automation',
   }
@@ -213,6 +227,9 @@ export default function App() {
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null)
   const [selectedInvoiceRef, setSelectedInvoiceRef] = useState<string | null>(null)
   const [selectedLedgerId, setSelectedLedgerId] = useState<number | null>(null)
+  const [columnarInitialState, setColumnarInitialState] =
+    useState<ColumnarRegisterInitialState | undefined>(undefined)
+  const [columnarMountKey, setColumnarMountKey] = useState(0)
   const [editLogTarget, setEditLogTarget] = useState<{
     entityType: AuditEntityType
     entityId: number
@@ -352,7 +369,16 @@ export default function App() {
       }
       if (navId === 'tax' || navId.startsWith('tax-')) {
         const sub = navId.replace('tax-', '') as IndiaTaxTab
-        const validTabs: IndiaTaxTab[] = ['gstr1', 'gstr2b', 'gstr3b', 'einvoice', 'tds']
+        const validTabs: IndiaTaxTab[] = [
+          'gstr1',
+          'gstr2b',
+          'gstr3b',
+          'einvoice',
+          'tds',
+          'ytd-recon',
+          'gstr9',
+          'ca-board',
+        ]
         const nextTab = navId === 'tax' ? taxTab : validTabs.includes(sub) ? sub : 'gstr1'
         setActiveNav('tax')
         setTaxTab(nextTab)
@@ -371,6 +397,7 @@ export default function App() {
         'trial-balance': '/trial-balance',
         'profit-loss': '/profit-loss',
         'balance-sheet': '/balance-sheet',
+        'columnar-register': '/columnar-register',
         'audit-trail': '/audit-trail',
         automation: '/automation',
       }
@@ -579,9 +606,49 @@ export default function App() {
     }
   }, [drawerOpen, isInvoiceBuilderActive, activeNav])
 
+  const handleOpenColumnar = useCallback(
+    (opts?: ColumnarRegisterInitialState) => {
+      setColumnarInitialState(opts)
+      setColumnarMountKey((k) => k + 1)
+      handleSelectNav('columnar-register')
+    },
+    [handleSelectNav],
+  )
+
+  const handleF8Override = useCallback(() => {
+    if (
+      drawerOpen ||
+      paletteOpen ||
+      shortcutSheetOpen ||
+      editLogTarget !== null ||
+      xrayVoucherId !== null
+    ) {
+      return false
+    }
+    if (activeNav === 'invoices') {
+      handleOpenColumnar({ registerType: 'SALES' })
+      return true
+    }
+    if (activeNav === 'ledger-statement') {
+      handleOpenColumnar({ registerType: 'LEDGER', ledgerId: selectedLedgerId })
+      return true
+    }
+    return false
+  }, [
+    activeNav,
+    drawerOpen,
+    editLogTarget,
+    handleOpenColumnar,
+    paletteOpen,
+    selectedLedgerId,
+    shortcutSheetOpen,
+    xrayVoucherId,
+  ])
+
   useKeymap({
     onOpenCommandPalette: handleTogglePalette,
     onOpenVoucher: handleOpenVoucher,
+    onF8Override: handleF8Override,
     onOpenEditLog: handleOpenEditLogShortcut,
     onEscape: handleEscape,
     onSubmitActiveForm: handleSubmitActiveForm,
@@ -655,6 +722,7 @@ export default function App() {
             onEditInvoice={navigateToEditInvoice}
             onOpenEditLog={handleOpenInvoiceEditLog}
             onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
+            onOpenColumnar={handleOpenColumnar}
             onPrintInvoice={navigateToPrintInvoice}
             onNotify={setToastMessage}
           />
@@ -756,15 +824,41 @@ export default function App() {
             selectedLedgerId={selectedLedgerId}
             onSelectLedger={setSelectedLedgerId}
             onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
+            onOpenColumnar={handleOpenColumnar}
+            onNotify={setToastMessage}
             onBackToCoa={() => handleSelectNav('coa')}
           />
         )
       case 'trial-balance':
-        return <TrialBalanceView onOpenLedgerStatement={handleOpenLedgerStatement} />
+        return (
+          <TrialBalanceView
+            onOpenLedgerStatement={handleOpenLedgerStatement}
+            onNotify={setToastMessage}
+          />
+        )
       case 'profit-loss':
-        return <ProfitLossView onOpenLedgerStatement={handleOpenLedgerStatement} />
+        return (
+          <ProfitLossView
+            onOpenLedgerStatement={handleOpenLedgerStatement}
+            onNotify={setToastMessage}
+          />
+        )
       case 'balance-sheet':
-        return <BalanceSheetView onOpenLedgerStatement={handleOpenLedgerStatement} />
+        return (
+          <BalanceSheetView
+            onOpenLedgerStatement={handleOpenLedgerStatement}
+            onNotify={setToastMessage}
+          />
+        )
+      case 'columnar-register':
+        return (
+          <ColumnarRegisterView
+            key={columnarMountKey}
+            initialState={columnarInitialState}
+            onOpenVoucherXRay={(vid) => setXrayVoucherId(vid)}
+            onNotify={setToastMessage}
+          />
+        )
       case 'tax':
         return (
           <ComplianceHubPage

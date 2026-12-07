@@ -32,6 +32,7 @@ class AuditEntityType(StrEnum):
     BANK_RULE = "BANK_RULE"
     RECURRING_TEMPLATE = "RECURRING_TEMPLATE"
     OCR_DOCUMENT = "OCR_DOCUMENT"
+    GST_PORTAL_SNAPSHOT = "GST_PORTAL_SNAPSHOT"
 
 
 class AuditActionType(StrEnum):

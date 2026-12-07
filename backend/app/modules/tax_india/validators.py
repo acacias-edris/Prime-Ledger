@@ -120,6 +120,22 @@ def normalize_invoice_no(raw: str | None) -> str:
     return _ALNUM_RE.sub("", collapsed)
 
 
+def normalize_gst_invoice_no(raw: str | None) -> str:
+    """
+    Normalizes GST invoice numbers identically for GSTR-2A vs GSTR-2B matching:
+    trim whitespace, uppercase, strip '/', '-', and spaces, and strip leading zeros
+    only when the resulting token is pure digits (e.g. 'INV/26-27/0042' -> 'INV26270042',
+    '000123' -> '123').
+    """
+    cleaned = (raw or "").strip().upper()
+    if not cleaned:
+        return ""
+    stripped = re.sub(r"[/\-\s]+", "", cleaned)
+    if stripped.isdigit():
+        return stripped.lstrip("0") or "0"
+    return stripped
+
+
 def get_indian_fy_quarter(d: date) -> str:
     """Maps a calendar date to Indian Financial Year quarter (Apr-Jun = Q1 .. Jan-Mar = Q4)."""
     if 4 <= d.month <= 6:

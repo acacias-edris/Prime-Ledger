@@ -417,6 +417,302 @@ export interface RecordTdsChallanPayload {
   bsr_code: string
 }
 
+export type GstPortalSnapshotType = 'GSTR1_FILED' | 'GSTR3B_FILED' | 'ELECTRONIC_LEDGER'
+export type GstFilingStatus = 'NOT_FILED' | 'IN_PROGRESS' | 'FILED'
+
+export interface PortalSnapshotUpsertPayload {
+  snapshot_type: GstPortalSnapshotType
+  filing_status?: GstFilingStatus | null
+  filing_date?: string | null
+  arn?: string | null
+  outward_taxable?: string
+  outward_igst?: string
+  outward_cgst?: string
+  outward_sgst?: string
+  outward_cess?: string
+  itc_igst?: string
+  itc_cgst?: string
+  itc_sgst?: string
+  itc_cess?: string
+  cash_ledger_balance?: string
+  credit_ledger_balance?: string
+  liability_ledger_balance?: string
+}
+
+export interface GstPortalSnapshotReadDTO {
+  id: number
+  company_id: number
+  fiscal_year_id: number
+  period_mmyyyy: string
+  snapshot_type: GstPortalSnapshotType
+  filing_status: GstFilingStatus
+  filing_date: string | null
+  arn: string | null
+  outward_taxable: string
+  outward_igst: string
+  outward_cgst: string
+  outward_sgst: string
+  outward_cess: string
+  itc_igst: string
+  itc_cgst: string
+  itc_sgst: string
+  itc_cess: string
+  cash_ledger_balance: string
+  credit_ledger_balance: string
+  liability_ledger_balance: string
+  updated_at: string
+}
+
+export interface Gstr2aImportResponseDTO {
+  period_mmyyyy: string
+  imported_count: number
+  updated_count: number
+  total_records: number
+  total_taxable: string
+  total_igst: string
+  total_cgst: string
+  total_sgst: string
+  total_cess: string
+  total_tax: string
+}
+
+export interface YtdReconMonthRowDTO {
+  period_mmyyyy: string
+  month_label: string
+  books_outward_taxable: string
+  books_outward_tax: string
+  gstr1_taxable: string
+  gstr1_tax: string
+  gstr1_status: GstFilingStatus
+  gstr3b_outward_taxable: string
+  gstr3b_outward_tax: string
+  gstr3b_status: GstFilingStatus
+  diff_books_vs_1_tax: string
+  diff_1_vs_3b_tax: string
+  drc_01b_risk: boolean
+  books_itc_total: string
+  gstr2b_itc_total: string
+  gstr2a_itc_total: string
+  gstr3b_itc_total: string
+  diff_3b_vs_2b_itc: string
+  diff_books_vs_2b_itc: string
+  drc_01c_risk: boolean
+  late_filer_count: number
+}
+
+export interface YtdReconTotalsRowDTO {
+  books_outward_taxable: string
+  books_outward_tax: string
+  gstr1_taxable: string
+  gstr1_tax: string
+  gstr3b_outward_taxable: string
+  gstr3b_outward_tax: string
+  diff_books_vs_1_tax: string
+  diff_1_vs_3b_tax: string
+  books_itc_total: string
+  gstr2b_itc_total: string
+  gstr2a_itc_total: string
+  gstr3b_itc_total: string
+  diff_3b_vs_2b_itc: string
+  diff_books_vs_2b_itc: string
+}
+
+export interface LateFiler2aItemDTO {
+  period_mmyyyy: string
+  supplier_gstin: string
+  supplier_name: string | null
+  invoice_number: string
+  invoice_date: string
+  taxable_value: string
+  total_itc: string
+  counterparty_filing_status: string
+  gstr1_filing_date: string | null
+  reason: string
+}
+
+export interface PortalLedgerMirrorHeadDTO {
+  head: string
+  portal_balance: string
+  books_gl_balance: string
+  variance: string
+  status: 'NO_SNAPSHOT' | 'MATCHED' | 'VARIANCE'
+}
+
+export interface PortalLedgerMirrorDTO {
+  snapshot_period: string | null
+  cash: PortalLedgerMirrorHeadDTO
+  credit: PortalLedgerMirrorHeadDTO
+  liability: PortalLedgerMirrorHeadDTO
+}
+
+export interface YtdGstReconResponseDTO {
+  company_id: number
+  company_gstin: string | null
+  fiscal_year_id: number
+  fiscal_year_label: string
+  months: YtdReconMonthRowDTO[]
+  ytd_totals: YtdReconTotalsRowDTO
+  drc_01b_risk_months: string[]
+  drc_01c_risk_months: string[]
+  late_filing_2a_only: LateFiler2aItemDTO[]
+  portal_ledger_mirror: PortalLedgerMirrorDTO
+}
+
+export interface Gstr9SupplyRowDTO {
+  section: string
+  description: string
+  taxable_value: string
+  igst: string
+  cgst: string
+  sgst: string
+  cess: string
+  total_tax: string
+}
+
+export interface Gstr9Table4DTO {
+  rows: Gstr9SupplyRowDTO[]
+  subtotal_4n: Gstr9SupplyRowDTO
+  net_taxable_excluding_rcm: string
+}
+
+export interface Gstr9Table5DTO {
+  rows: Gstr9SupplyRowDTO[]
+  subtotal_taxable: string
+  annual_turnover_5n: string
+}
+
+export interface Gstr9Table6DTO {
+  table_6_source: 'GSTR3B_SNAPSHOTS' | 'BOOKS_FALLBACK'
+  row_6a_gstr3b_itc: TaxHeadsDTO
+  row_6b_inward_non_rcm: TaxHeadsDTO
+  row_6c_6d_inward_rcm: TaxHeadsDTO
+  row_6o_total_itc_availed: TaxHeadsDTO
+}
+
+export interface Gstr9Table7DTO {
+  sec_17_5_blocked: TaxHeadsDTO
+  sec_17_5_blocked_total: string
+  purchase_dn_reversals: TaxHeadsDTO
+  total_reversals_7i: TaxHeadsDTO
+  net_itc_available_7j: TaxHeadsDTO
+}
+
+export interface Gstr9Table8DTO {
+  gstr2b_itc_8a: string
+  gstr2a_total_itc: string
+  table_6b_itc_8b: string
+  availed_next_fy_8c: string
+  difference_8d: string
+}
+
+export interface Gstr9Table9RowDTO {
+  head: string
+  tax_payable: string
+  paid_through_itc: string
+  paid_in_cash: string
+}
+
+export interface Gstr9Table17HsnRowDTO {
+  hsn_code: string
+  uqc: string
+  gst_rate: string
+  total_quantity: string
+  taxable_value: string
+  igst: string
+  cgst: string
+  sgst: string
+  cess: string
+}
+
+export interface Gstr9CReconTable5DTO {
+  audited_turnover_pnl: string
+  adjustments_5b_to_5o: string
+  adjusted_turnover: string
+  gstr9_turnover: string
+  unreconciled_turnover: string
+}
+
+export interface Gstr9CReconTable9RowDTO {
+  rate_label: string
+  books_tax_payable: string
+  gstr9_tax_paid: string
+  unreconciled_tax: string
+}
+
+export interface Gstr9CReconTable12DTO {
+  itc_per_books: string
+  itc_per_gstr9: string
+  unreconciled_itc: string
+}
+
+export interface Gstr9AnnualResponseDTO {
+  company_id: number
+  company_name: string
+  company_gstin: string | null
+  fiscal_year_id: number
+  fiscal_year_label: string
+  from_date: string
+  to_date: string
+  gstr9: {
+    table_4: Gstr9Table4DTO
+    table_5: Gstr9Table5DTO
+    table_6: Gstr9Table6DTO
+    table_7: Gstr9Table7DTO
+    table_8: Gstr9Table8DTO
+    table_9: Gstr9Table9RowDTO[]
+    table_17_hsn: Gstr9Table17HsnRowDTO[]
+  }
+  gstr9c: {
+    table_5: Gstr9CReconTable5DTO
+    table_9: Gstr9CReconTable9RowDTO[]
+    table_12: Gstr9CReconTable12DTO
+  }
+}
+
+export type CaCompliancePillarStatus = 'FILED' | 'IN_PROGRESS' | 'PENDING' | 'OVERDUE'
+
+export interface CaCompliancePillarDTO {
+  status: CaCompliancePillarStatus
+  due_date: string
+  filing_date: string | null
+  arn_or_ref: string | null
+  days_delta: number
+  note: string | null
+}
+
+export interface TimeBarAlertDTO {
+  return_type: 'GSTR1' | 'GSTR3B'
+  period_mmyyyy: string
+  due_date: string
+  time_bar_date: string
+  days_remaining: number
+  severity: 'TIME_BARRED' | 'APPROACHING_3YR_BAR'
+}
+
+export interface CaCompanyComplianceRowDTO {
+  company_id: number
+  company_name: string
+  gstin: string | null
+  state_code: string
+  gstr1: CaCompliancePillarDTO
+  ims: CaCompliancePillarDTO
+  gstr3b: CaCompliancePillarDTO
+  tds_281: CaCompliancePillarDTO
+  time_bar_alerts: TimeBarAlertDTO[]
+}
+
+export interface CaComplianceBoardResponseDTO {
+  period_mmyyyy: string
+  as_of_date: string
+  summary_counts: {
+    total_companies: number
+    fully_filed: number
+    overdue_returns: number
+    time_bar_warnings: number
+  }
+  companies: CaCompanyComplianceRowDTO[]
+}
+
 export const INDIA_TAX_KEYS = {
   all: ['india-tax'] as const,
   gstr1: (period: string) => [...INDIA_TAX_KEYS.all, 'gstr1', period] as const,
@@ -435,6 +731,12 @@ export const INDIA_TAX_KEYS = {
     [...INDIA_TAX_KEYS.all, 'challan-281', period] as const,
   form26q: (quarter: TdsQuarter, fiscalYearId?: number) =>
     [...INDIA_TAX_KEYS.all, 'form-26q', quarter, fiscalYearId ?? 'current'] as const,
+  ytdRecon: (fiscalYearId?: number) =>
+    [...INDIA_TAX_KEYS.all, 'ytd-recon', fiscalYearId ?? 'current'] as const,
+  gstr9: (fiscalYearId?: number) =>
+    [...INDIA_TAX_KEYS.all, 'gstr9', fiscalYearId ?? 'current'] as const,
+  caBoard: (period?: string) =>
+    [...INDIA_TAX_KEYS.all, 'ca-board', period ?? 'default'] as const,
 }
 
 async function parseFetchError(res: Response): Promise<ApiError> {
@@ -590,6 +892,80 @@ export const indiaTaxApi = {
     const text = await res.text()
     triggerBlobDownload(text, `Form26Q_${quarter}.csv`, 'text/csv;charset=utf-8')
   },
+
+  upsertPortalSnapshotManual: (period: string, payload: PortalSnapshotUpsertPayload) =>
+    requestJson<GstPortalSnapshotReadDTO>(
+      `/tax/india/portal-snapshots/${encodeURIComponent(period)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  upsertPortalSnapshotFile: async (
+    period: string,
+    snapshotType: GstPortalSnapshotType,
+    file: File,
+    meta?: { filingStatus?: GstFilingStatus; filingDate?: string; arn?: string },
+  ): Promise<GstPortalSnapshotReadDTO> => {
+    const fd = new FormData()
+    fd.append('snapshot_type', snapshotType)
+    if (meta?.filingStatus) fd.append('filing_status', meta.filingStatus)
+    if (meta?.filingDate) fd.append('filing_date', meta.filingDate)
+    if (meta?.arn) fd.append('arn', meta.arn)
+    fd.append('file', file)
+    const res = await fetch(`/api/v1/tax/india/portal-snapshots/${encodeURIComponent(period)}`, {
+      method: 'POST',
+      headers: withTenantHeaders(),
+      body: fd,
+    })
+    if (!res.ok) throw await parseFetchError(res)
+    return (await res.json()) as GstPortalSnapshotReadDTO
+  },
+
+  importGstr2aJson: async (period: string, file: File): Promise<Gstr2aImportResponseDTO> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch(`/api/v1/tax/india/gstr2a/${encodeURIComponent(period)}/import-json`, {
+      method: 'POST',
+      headers: withTenantHeaders(),
+      body: fd,
+    })
+    if (!res.ok) throw await parseFetchError(res)
+    return (await res.json()) as Gstr2aImportResponseDTO
+  },
+
+  getYtdGstRecon: (fiscalYearId?: number) =>
+    requestJson<YtdGstReconResponseDTO>(
+      `/tax/india/ytd-recon${buildQuery({ fiscal_year_id: fiscalYearId })}`,
+    ),
+
+  getGstr9: (fiscalYearId?: number) =>
+    requestJson<Gstr9AnnualResponseDTO>(
+      `/tax/india/gstr9${buildQuery({ fiscal_year_id: fiscalYearId })}`,
+    ),
+
+  downloadGstr9Xlsx: async (fiscalYearId?: number): Promise<void> => {
+    const res = await fetch(
+      `/api/v1/tax/india/gstr9/export-xlsx${buildQuery({ fiscal_year_id: fiscalYearId })}`,
+      { headers: withTenantHeaders() },
+    )
+    if (!res.ok) throw await parseFetchError(res)
+    const blob = await res.blob()
+    const disp = res.headers.get('Content-Disposition')
+    const match = disp ? /filename="?([^";]+)"?/i.exec(disp) : null
+    const filename = match?.[1]?.trim() || `GSTR9_9C_Annual_${fiscalYearId ?? 'FY'}.xlsx`
+    triggerBlobDownload(
+      blob,
+      filename,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+  },
+
+  getCaComplianceBoard: (period?: string) =>
+    requestJson<CaComplianceBoardResponseDTO>(
+      `/tax/india/ca-compliance-board${buildQuery({ period_mmyyyy: period || undefined })}`,
+    ),
 }
 
 export function useGstr1Summary(period: string) {
@@ -745,5 +1121,74 @@ export function useForm26q(quarter: TdsQuarter, fiscalYearId?: number) {
   return useQuery({
     queryKey: INDIA_TAX_KEYS.form26q(quarter, fiscalYearId),
     queryFn: () => indiaTaxApi.getForm26q(quarter, fiscalYearId),
+  })
+}
+
+export function useYtdGstRecon(fiscalYearId?: number) {
+  return useQuery({
+    queryKey: INDIA_TAX_KEYS.ytdRecon(fiscalYearId),
+    queryFn: () => indiaTaxApi.getYtdGstRecon(fiscalYearId),
+  })
+}
+
+export function useUpsertPortalSnapshot() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (
+      input:
+        | { mode: 'manual'; period: string; payload: PortalSnapshotUpsertPayload }
+        | {
+            mode: 'file'
+            period: string
+            snapshotType: GstPortalSnapshotType
+            file: File
+            filingStatus?: GstFilingStatus
+            filingDate?: string
+            arn?: string
+          },
+    ) => {
+      if (input.mode === 'manual') {
+        return indiaTaxApi.upsertPortalSnapshotManual(input.period, input.payload)
+      }
+      return indiaTaxApi.upsertPortalSnapshotFile(input.period, input.snapshotType, input.file, {
+        filingStatus: input.filingStatus,
+        filingDate: input.filingDate,
+        arn: input.arn,
+      })
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: INDIA_TAX_KEYS.all })
+    },
+  })
+}
+
+export function useImportGstr2a() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ period, file }: { period: string; file: File }) =>
+      indiaTaxApi.importGstr2aJson(period, file),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: INDIA_TAX_KEYS.all })
+    },
+  })
+}
+
+export function useGstr9Report(fiscalYearId?: number) {
+  return useQuery({
+    queryKey: INDIA_TAX_KEYS.gstr9(fiscalYearId),
+    queryFn: () => indiaTaxApi.getGstr9(fiscalYearId),
+  })
+}
+
+export function useExportGstr9Xlsx() {
+  return useMutation({
+    mutationFn: (fiscalYearId?: number) => indiaTaxApi.downloadGstr9Xlsx(fiscalYearId),
+  })
+}
+
+export function useCaComplianceBoard(period?: string) {
+  return useQuery({
+    queryKey: INDIA_TAX_KEYS.caBoard(period),
+    queryFn: () => indiaTaxApi.getCaComplianceBoard(period),
   })
 }

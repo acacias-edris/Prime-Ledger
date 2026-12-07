@@ -1,31 +1,39 @@
 from __future__ import annotations
 
+from datetime import date
 import json
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.tenancy import get_active_company_id
 from app.models.gst import HsnSacType
+from app.models.gst_recon import GstFilingStatus, GstPortalSnapshotType
+from app.modules.ledger.exceptions import AccountingError
 from app.modules.tax_india import (
     einvoice_service,
     gst_calculator,
     gstr1_service,
     gstr2b_service,
     gstr3b_service,
+    gstr9_service,
     service,
     tds_service,
     uqc_master,
+    ytd_recon_service,
 )
 from app.modules.tax_india.schemas import (
+    CaComplianceBoardResponse,
     Challan281SummaryResponse,
     EinvoiceEligibleItem,
     EinvoicePayloadResponse,
     Form26qDeductionRow,
     Form26qScheduleResponse,
+    GstPortalSnapshotRead,
     GstinValidationResponse,
     GstPreviewRequest,
     GstPreviewResponse,
@@ -33,14 +41,17 @@ from app.modules.tax_india.schemas import (
     GstTaxSlabRead,
     GstUqcCodeRead,
     Gstr1SummaryResponse,
+    Gstr2aImportResponse,
     Gstr2bImportResponse,
     Gstr2bReconResponse,
     Gstr2bRecordRead,
     Gstr3bComputationResponse,
     Gstr3bPostSetoffResponse,
+    Gstr9AnnualResponse,
     HsnSacCodeCreate,
     HsnSacCodeRead,
     ImsActionUpdateRequest,
+    PortalSnapshotUpsertRequest,
     RecordIrnRequest,
     RecordIrnResponse,
     RecordTdsChallanRequest,
@@ -48,6 +59,7 @@ from app.modules.tax_india.schemas import (
     TdsPreviewResponse,
     TdsSectionCreate,
     TdsSectionRead,
+    YtdGstReconResponse,
 )
 
 router = APIRouter(prefix="/api/v1/tax/india", tags=["tax-india"])
@@ -387,4 +399,175 @@ async def export_form_26q_csv_endpoint(
         headers={
             "Content-Disposition": f'attachment; filename="Form26Q_{quarter.strip().upper()}.csv"'
         },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Milestone 7A: YTD GST Recon, Portal Snapshots, GSTR-2A, GSTR-9/9C & CA Board
+# ---------------------------------------------------------------------------
+
+
+@router.post("/portal-snapshots/{period}", response_model=GstPortalSnapshotRead)
+async def upsert_portal_snapshot_endpoint(
+    period: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+) -> GstPortalSnapshotRead:
+    content_type = (request.headers.get("content-type") or "").lower()
+    max_bytes = ytd_recon_service.MAX_GST_JSON_BYTES
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_type = str(form.get("snapshot_type") or "").strip().upper()
+        try:
+            snap_type = GstPortalSnapshotType(raw_type)
+        except ValueError as exc:
+            raise AccountingError(
+                f"Invalid snapshot_type '{raw_type}'.",
+                status_code=422,
+                error_code="INVALID_SNAPSHOT_TYPE",
+            ) from exc
+
+        raw_status = str(form.get("filing_status") or "").strip().upper()
+        filing_status = GstFilingStatus(raw_status) if raw_status else None
+        raw_date = str(form.get("filing_date") or "").strip()
+        filing_date = date.fromisoformat(raw_date) if raw_date else None
+        arn = str(form.get("arn") or "").strip() or None
+
+        uploaded = form.get("file")
+        if uploaded is None or not hasattr(uploaded, "read"):
+            raise AccountingError(
+                "Multipart upload requires a 'file' JSON field.",
+                status_code=422,
+                error_code="MISSING_UPLOAD_FILE",
+            )
+        raw_bytes = await uploaded.read(max_bytes + 1)
+        if len(raw_bytes) > max_bytes:
+            raise AccountingError(
+                "Portal snapshot JSON exceeds maximum 5 MB limit.",
+                status_code=413,
+                error_code="PAYLOAD_TOO_LARGE",
+            )
+        try:
+            gstn_json = json.loads(raw_bytes.decode("utf-8"))
+        except Exception as exc:
+            raise AccountingError(
+                f"Invalid JSON file: {exc}",
+                status_code=422,
+                error_code="INVALID_PORTAL_JSON",
+            ) from exc
+        if not isinstance(gstn_json, dict):
+            raise AccountingError(
+                "Portal snapshot JSON root must be an object.",
+                status_code=422,
+                error_code="INVALID_PORTAL_JSON",
+            )
+        payload = PortalSnapshotUpsertRequest(
+            snapshot_type=snap_type,
+            filing_status=filing_status,
+            filing_date=filing_date,
+            arn=arn,
+            gstn_json=gstn_json,
+        )
+    else:
+        raw_body = await request.body()
+        if len(raw_body) > max_bytes:
+            raise AccountingError(
+                "Portal snapshot payload exceeds maximum 5 MB limit.",
+                status_code=413,
+                error_code="PAYLOAD_TOO_LARGE",
+            )
+        try:
+            payload = PortalSnapshotUpsertRequest.model_validate_json(raw_body)
+        except ValidationError as exc:
+            raise AccountingError(
+                f"Invalid portal snapshot payload: {exc.errors()[0].get('msg', 'Validation error')}",
+                status_code=422,
+                error_code="VALIDATION_ERROR",
+            ) from exc
+
+    return await ytd_recon_service.upsert_portal_snapshot(db, company_id, period, payload)
+
+
+@router.post("/gstr2a/{period}/import-json", response_model=Gstr2aImportResponse)
+async def import_gstr2a_json_endpoint(
+    period: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+) -> Gstr2aImportResponse:
+    content_type = (request.headers.get("content-type") or "").lower()
+    max_bytes = ytd_recon_service.MAX_GST_JSON_BYTES
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        uploaded = form.get("file")
+        if uploaded is None or not hasattr(uploaded, "read"):
+            raise AccountingError(
+                "Multipart upload requires a 'file' JSON field.",
+                status_code=422,
+                error_code="MISSING_UPLOAD_FILE",
+            )
+        raw_bytes = await uploaded.read(max_bytes + 1)
+    else:
+        raw_bytes = await request.body()
+
+    if len(raw_bytes) > max_bytes:
+        raise AccountingError(
+            "GSTR-2A JSON exceeds maximum 5 MB file size limit.",
+            status_code=413,
+            error_code="PAYLOAD_TOO_LARGE",
+        )
+    return await ytd_recon_service.import_gstr2a_json(db, company_id, period, raw_bytes)
+
+
+@router.get("/ytd-recon", response_model=YtdGstReconResponse)
+async def get_ytd_gst_recon_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+    fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
+) -> YtdGstReconResponse:
+    return await ytd_recon_service.get_ytd_gst_recon(
+        db, company_id, fiscal_year_id=fiscal_year_id
+    )
+
+
+@router.get("/gstr9", response_model=Gstr9AnnualResponse)
+async def get_gstr9_annual_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+    fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
+) -> Gstr9AnnualResponse:
+    return await gstr9_service.get_gstr9_annual(
+        db, company_id, fiscal_year_id=fiscal_year_id
+    )
+
+
+@router.get("/gstr9/export-xlsx")
+async def export_gstr9_xlsx_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    company_id: Annotated[int, Depends(get_active_company_id)],
+    fiscal_year_id: Annotated[int | None, Query(ge=1)] = None,
+) -> Response:
+    xlsx_bytes, filename = await gstr9_service.export_gstr9_xlsx(
+        db, company_id, fiscal_year_id=fiscal_year_id
+    )
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@router.get("/ca-compliance-board", response_model=CaComplianceBoardResponse)
+async def get_ca_compliance_board_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    period_mmyyyy: Annotated[str | None, Query(max_length=6)] = None,
+) -> CaComplianceBoardResponse:
+    return await ytd_recon_service.get_ca_compliance_board(
+        db, period_mmyyyy=period_mmyyyy
     )

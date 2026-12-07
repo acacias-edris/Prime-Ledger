@@ -166,7 +166,12 @@ export interface VoucherUpdatePayload {
   }>
 }
 
-export type AuditEntityType = 'VOUCHER' | 'INVOICE' | 'LEDGER'
+export type AuditEntityType =
+  | 'VOUCHER'
+  | 'INVOICE'
+  | 'LEDGER'
+  | 'FISCAL_YEAR'
+  | 'GST_PORTAL_SNAPSHOT'
 export type AuditActionType = 'CREATE' | 'UPDATE' | 'CANCEL' | 'LOCK' | 'RECLASSIFY'
 
 export interface AuditFieldDiffDTO {

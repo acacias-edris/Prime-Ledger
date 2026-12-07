@@ -22,6 +22,12 @@ from app.models.banking import (
 )
 from app.models.company import Company, FiscalYear
 from app.models.gst import GstTaxSlab, HsnSacCode, HsnSacType
+from app.models.gst_recon import (
+    GstFilingStatus,
+    GstPortalSnapshot,
+    GstPortalSnapshotType,
+    Gstr2aRecord,
+)
 from app.models.inventory import (
     FifoLotAllocation,
     Godown,
@@ -73,6 +79,10 @@ __all__ = [
     "GstTaxSlab",
     "HsnSacCode",
     "HsnSacType",
+    "GstPortalSnapshot",
+    "GstPortalSnapshotType",
+    "GstFilingStatus",
+    "Gstr2aRecord",
     "UnitOfMeasure",
     "Godown",
     "InventoryItem",

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { CheckCircle2, Printer, XCircle } from 'lucide-react'
+import { CheckCircle2, Download, Printer, XCircle } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { TrialBalanceGroupSummaryDTO, TrialBalanceRowDTO } from '../../lib/api'
 import { formatBookAmountCell, formatCurrency, formatDisplayDate } from '../../lib/format'
 import { useTrialBalance } from '../../hooks/useAccounting'
+import { useReportExportShortcut } from '../../hooks/useReporting'
+import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader } from '../../components/ui/Card'
@@ -15,6 +17,7 @@ import {
 
 export interface TrialBalanceViewProps {
   onOpenLedgerStatement: (ledgerId: number) => void
+  onNotify?: (message: string) => void
 }
 
 function renderAmountCell(value: string, bold = false) {
@@ -32,11 +35,14 @@ function renderAmountCell(value: string, bold = false) {
   )
 }
 
-export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProps) {
+export function TrialBalanceView({ onOpenLedgerStatement, onNotify }: TrialBalanceViewProps) {
   const [fromDate, setFromDate] = useState('2026-04-01')
   const [toDate, setToDate] = useState('2027-03-31')
   const [includeZero, setIncludeZero] = useState(false)
   const [viewMode, setViewMode] = useState<'ledger' | 'group'>('ledger')
+  const [exportOpen, setExportOpen] = useState(false)
+
+  useReportExportShortcut(true, () => setExportOpen(true))
 
   const tbQuery = useTrialBalance({
     from_date: fromDate || undefined,
@@ -212,7 +218,7 @@ export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProp
 
   const footerRow = tb ? (
     <tr>
-      <td className="border-t-2 border-border-strong px-3 py-2.5 text-[14px] font-bold text-primary-text">
+      <td className="grand-total-cell sticky left-0 z-[calc(var(--z-sticky)+3)] bg-row-group sticky-first-col px-3 py-2.5 text-[14px] font-bold text-primary-text">
         Grand Totals (INR)
       </td>
       <td className="grand-total-num-cell px-3 py-2.5 pr-4 text-right code-mono text-[13.5px] font-semibold text-primary-text">
@@ -267,14 +273,23 @@ export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProp
           </div>
         </div>
 
-        <Button
-          variant="secondary"
-          className="print:hidden"
-          leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
-          onClick={() => window.print()}
-        >
-          Print A4
-        </Button>
+        <div className="flex items-center gap-2 print:hidden">
+          <Button
+            variant="secondary"
+            shortcut="Ctrl+E"
+            leftIcon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
+          <Button
+            variant="secondary"
+            leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => window.print()}
+          >
+            Print A4
+          </Button>
+        </div>
       </div>
 
       <Card padding="none">
@@ -343,6 +358,7 @@ export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProp
             data={tb?.rows ?? []}
             columns={ledgerColumns}
             density="compact"
+            maxHeightClassName="max-h-[calc(100dvh-215px)] min-h-[520px]"
             loading={tbQuery.isLoading}
             error={tbQuery.isError ? tbQuery.error.message : null}
             onRetry={() => tbQuery.refetch()}
@@ -356,6 +372,7 @@ export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProp
             data={tb?.groups ?? []}
             columns={groupColumns}
             density="compact"
+            maxHeightClassName="max-h-[calc(100dvh-215px)] min-h-[520px]"
             loading={tbQuery.isLoading}
             error={tbQuery.isError ? tbQuery.error.message : null}
             onRetry={() => tbQuery.refetch()}
@@ -364,6 +381,19 @@ export function TrialBalanceView({ onOpenLedgerStatement }: TrialBalanceViewProp
           />
         )}
       </Card>
+
+      <ExportConfigDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        reportType="TRIAL_BALANCE"
+        reportTitle="Trial Balance"
+        defaultPreset="CA_AUDIT_DETAILED"
+        context={{
+          from_date: fromDate || null,
+          to_date: toDate || null,
+        }}
+        onSuccess={onNotify}
+      />
     </div>
   )
 }

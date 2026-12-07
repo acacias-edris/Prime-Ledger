@@ -21,6 +21,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Columns3,
   Copy,
   FilePlus2,
   History,
@@ -36,6 +37,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { ApiError } from '../../lib/api'
+import type { ColumnarRegisterType } from '../../api/reporting'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
 import { getGstStateName } from '../../lib/gstMath'
 import {
@@ -83,6 +85,11 @@ export interface InvoiceListPageProps {
   onEditInvoice: (invoiceId: number) => void
   onOpenEditLog: (invoice: InvoiceListItemDTO) => void
   onOpenVoucherXRay?: (voucherId: number) => void
+  onOpenColumnar?: (opts: {
+    registerType: ColumnarRegisterType
+    fromDate: string
+    toDate: string
+  }) => void
   onPrintInvoice: (invoiceId: number) => void
   onNotify: (message: string) => void
 }
@@ -94,6 +101,7 @@ export function InvoiceListPage({
   onEditInvoice,
   onOpenEditLog,
   onOpenVoucherXRay,
+  onOpenColumnar,
   onPrintInvoice,
   onNotify,
 }: InvoiceListPageProps) {
@@ -542,6 +550,28 @@ export function InvoiceListPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenColumnar ? (
+            <Button
+              variant="secondary"
+              shortcut="F8"
+              leftIcon={<Columns3 className="h-4 w-4" strokeWidth={1.75} />}
+              onClick={() => {
+                const regType: ColumnarRegisterType =
+                  typeFilter === 'PURCHASE' ||
+                  typeFilter === 'CREDIT_NOTE' ||
+                  typeFilter === 'DEBIT_NOTE'
+                    ? typeFilter
+                    : 'SALES'
+                onOpenColumnar({
+                  registerType: regType,
+                  fromDate,
+                  toDate,
+                })
+              }}
+            >
+              F8: Columnar
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             shortcut="F9"

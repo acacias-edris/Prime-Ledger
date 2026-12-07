@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowLeft, Printer, Sparkles } from 'lucide-react'
+import { ArrowLeft, Columns3, Download, Printer, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { LedgerStatementRowDTO } from '../../lib/api'
 import {
@@ -8,6 +8,8 @@ import {
   formatDisplayDate,
 } from '../../lib/format'
 import { useLedgers, useLedgerStatement } from '../../hooks/useAccounting'
+import { useReportExportShortcut } from '../../hooks/useReporting'
+import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader } from '../../components/ui/Card'
@@ -22,6 +24,13 @@ export interface LedgerStatementViewProps {
   selectedLedgerId: number | null
   onSelectLedger: (ledgerId: number) => void
   onOpenVoucherXRay?: (voucherId: number) => void
+  onOpenColumnar?: (opts: {
+    registerType: 'LEDGER'
+    ledgerId: number | null
+    fromDate: string
+    toDate: string
+  }) => void
+  onNotify?: (message: string) => void
   onBackToCoa: () => void
 }
 
@@ -29,10 +38,15 @@ export function LedgerStatementView({
   selectedLedgerId,
   onSelectLedger,
   onOpenVoucherXRay,
+  onOpenColumnar,
+  onNotify,
   onBackToCoa,
 }: LedgerStatementViewProps) {
   const [fromDate, setFromDate] = useState('2026-04-01')
   const [toDate, setToDate] = useState('2027-03-31')
+  const [exportOpen, setExportOpen] = useState(false)
+
+  useReportExportShortcut(true, () => setExportOpen(true))
 
   const ledgersQuery = useLedgers()
   const ledgers = useMemo(() => ledgersQuery.data ?? [], [ledgersQuery.data])
@@ -211,14 +225,40 @@ export function LedgerStatementView({
           </h1>
         </div>
 
-        <Button
-          variant="secondary"
-          className="print:hidden"
-          leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
-          onClick={() => window.print()}
-        >
-          Print Statement
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {onOpenColumnar ? (
+            <Button
+              variant="secondary"
+              shortcut="F8"
+              leftIcon={<Columns3 className="h-4 w-4" strokeWidth={1.75} />}
+              onClick={() =>
+                onOpenColumnar({
+                  registerType: 'LEDGER',
+                  ledgerId: effectiveLedgerId,
+                  fromDate,
+                  toDate,
+                })
+              }
+            >
+              Columnar
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            shortcut="Ctrl+E"
+            leftIcon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
+          <Button
+            variant="secondary"
+            leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => window.print()}
+          >
+            Print Statement
+          </Button>
+        </div>
       </div>
 
       {/* Opening / Period / Closing Summary Strip */}
@@ -348,6 +388,20 @@ export function LedgerStatementView({
           }
         />
       </Card>
+
+      <ExportConfigDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        reportType="LEDGER_STATEMENT"
+        reportTitle={stmt ? `Ledger: ${stmt.ledger_name}` : 'Ledger Account Statement'}
+        defaultPreset="PARTY_CONFIRMATION"
+        context={{
+          ledger_id: effectiveLedgerId,
+          from_date: fromDate || null,
+          to_date: toDate || null,
+        }}
+        onSuccess={onNotify}
+      />
     </div>
   )
 }

@@ -18,6 +18,7 @@ from app.modules.inventory.router import router as inventory_router
 from app.modules.invoicing.router import router as invoicing_router
 from app.modules.ledger.exceptions import AccountingError
 from app.modules.ledger.router import router as ledger_router
+from app.modules.reporting.router import router as reporting_router
 from app.modules.tax_india.router import router as tax_india_router
 
 settings = get_settings()
@@ -96,3 +97,4 @@ app.include_router(invoicing_router)
 app.include_router(banking_router)
 app.include_router(audit_router)
 app.include_router(automation_router)
+app.include_router(reporting_router)

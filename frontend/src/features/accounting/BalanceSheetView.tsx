@@ -1,14 +1,17 @@
 import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, Printer, RefreshCw, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, Printer, RefreshCw, XCircle } from 'lucide-react'
 import type { BalanceSheetSectionGroupDTO } from '../../lib/api'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
 import { useBalanceSheet } from '../../hooks/useAccounting'
+import { useReportExportShortcut } from '../../hooks/useReporting'
+import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 
 export interface BalanceSheetViewProps {
   onOpenLedgerStatement: (ledgerId: number) => void
+  onNotify?: (message: string) => void
 }
 
 function BalanceSheetColumn({
@@ -72,8 +75,11 @@ function BalanceSheetColumn({
   )
 }
 
-export function BalanceSheetView({ onOpenLedgerStatement }: BalanceSheetViewProps) {
+export function BalanceSheetView({ onOpenLedgerStatement, onNotify }: BalanceSheetViewProps) {
   const [asOfDate, setAsOfDate] = useState('2027-03-31')
+  const [exportOpen, setExportOpen] = useState(false)
+
+  useReportExportShortcut(true, () => setExportOpen(true))
   const bsQuery = useBalanceSheet({ as_of_date: asOfDate || undefined })
   const bs = bsQuery.data
 
@@ -117,6 +123,14 @@ export function BalanceSheetView({ onOpenLedgerStatement }: BalanceSheetViewProp
             onChange={(e) => setAsOfDate(e.target.value)}
             className="h-9 rounded-sm border border-border-input bg-surface px-2.5 code-mono text-[13px] text-primary-text"
           />
+          <Button
+            variant="secondary"
+            shortcut="Ctrl+E"
+            leftIcon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
           <Button
             variant="secondary"
             leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
@@ -198,6 +212,18 @@ export function BalanceSheetView({ onOpenLedgerStatement }: BalanceSheetViewProp
           </Card>
         </div>
       ) : null}
+
+      <ExportConfigDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        reportType="BALANCE_SHEET"
+        reportTitle="Balance Sheet"
+        defaultPreset="CA_AUDIT_DETAILED"
+        context={{
+          to_date: asOfDate || null,
+        }}
+        onSuccess={onNotify}
+      />
     </div>
   )
 }

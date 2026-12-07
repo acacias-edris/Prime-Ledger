@@ -1,15 +1,51 @@
 # Task State (Session Handoff Bridge)
 
-- **Last Updated:** 2026-12-03 00:57 IST
-- **Active Milestone:** Post-M6 Audit Hardening Pass (F2, F3, F4, F5, F8, F9 + Sec 194Q Proviso)
-- **Status:** Post-M6 Audit Hardening Verified Complete (**83/83 Backend Pytest Passed**)
-- **Next Step:** Execute **Milestone 8 (Auth / RBAC / PostgreSQL RLS Launch Blockers: Deferred F1 + F11)** and run live full-stack visual QA (`uvicorn app.main:app --reload` + `vite dev`) before Neon PostgreSQL / Cloudflare Pages / Render production rollout.
+- **Last Updated:** 2026-12-07 18:52 IST
+- **Active Milestone:** Milestone 7A — CompuGST YTD GST Recon, GSTR-9/9C, CA Compliance Board, Columnar Register & Universal `Ctrl+E` Excel Export
+- **Status:** Milestone 7A Verified Complete (**89/89 Backend Pytest Passed · 0 ESLint Errors/Warnings · Clean `tsc` & `vite build`**)
+- **Next Step:** Execute **Milestone 7B (Interactive Tally Gateway & Accounting Polish)** or proceed toward **Milestone 8 (Auth / RBAC / PostgreSQL RLS Launch Blockers: Deferred F1 + F11)** and live full-stack visual QA (`uvicorn app.main:app --reload` + `vite dev`).
 - **Last Account / Tool Used:** Local Linux Mint Workspace
-- **Git / Sync Status:** Uncommitted Milestone 2–6, UX Change #4, and Audit Hardening changes in working tree on `main`; `*.db`, `*.db-journal`, `*.db-wal`, `*.db-shm`, and `uploads/` ignored in [.gitignore](file:///home/acacia/projects/ledgerprime/.gitignore)
+- **Git / Sync Status:** Uncommitted Milestones 2–6, Audit Hardening, and Milestone 7A changes in working tree on `main`; `*.db`, `*.db-journal`, `*.db-wal`, `*.db-shm`, and `uploads/` ignored in [.gitignore](file:///home/acacia/projects/ledgerprime/.gitignore)
 
 ---
 
-## Audit Hardening Verification Summary (F2, F3, F4, F5, F8, F9 + Sec 194Q)
+## Milestone 7A Completion & Verification Summary
+
+### Exact Verification Output
+- **Alembic Migration Round-Trip (`alembic upgrade head && alembic downgrade -1 && alembic upgrade head`):**
+  - Added [8371fdd8f1ab_m7a_gst_recon_tables.py](file:///home/acacia/projects/ledgerprime/backend/alembic/versions/8371fdd8f1ab_m7a_gst_recon_tables.py) (revises `ad9968f8ecc5`), creating `gst_portal_snapshots` and `gstr2a_records` with unique tenant period constraints and indexes; clean round-trip verified on SQLite (`8371fdd8f1ab (head)`).
+- **Full Backend Pytest Suite (`cd backend && source .venv/bin/activate && alembic upgrade head && alembic downgrade -1 && alembic upgrade head && pytest tests/ -v && deactivate`):**
+  - **`89 passed, 3 warnings in 236.43s (0:03:56)`** — 100% pass across all 83 prior tests plus all 6 new M7A tests in [test_m7a_ytd_gst_and_excel_reporting.py](file:///home/acacia/projects/ledgerprime/backend/tests/test_m7a_ytd_gst_and_excel_reporting.py):
+    1. `test_ytd_recon_drc01b_drc01c_and_2a_late_filers`
+    2. `test_gstr9_and_gstr9c_tieout_and_xlsx_export`
+    3. `test_ca_compliance_board_and_tenant_isolation`
+    4. `test_columnar_register_sales_and_purchase_pivot_math`
+    5. `test_universal_excel_export_numeric_cells_sum_formulas_and_injection_defense`
+    6. `test_multi_ledger_audit_pack_xlsx_sheets_and_long_name_sanitization`
+- **Frontend Verification (`cd frontend && npx eslint . -f json --max-warnings 0 && npx tsc --noEmit && npm run build`):**
+  - `npx eslint . -f json --max-warnings 0`: `ESLint files=69, messages=0` (0 errors, 0 warnings).
+  - `npx tsc --noEmit`: Passed (exit `0`).
+  - `npm run build`: Passed (`tsc -b && vite build` transformed 2485 modules in `9.59s`; `dist/index.html` `1.43 kB`, `dist/assets/index-C3gt7w8X.css` `52.54 kB`, `dist/assets/vendor-icons-CDQmqdHo.js` `28.52 kB`, `dist/assets/vendor-zod-Dow3l6yK.js` `90.77 kB`, `dist/assets/vendor-BlMHX2lO.js` `357.68 kB`, `dist/assets/index-CFYc-rgg.js` `592.03 kB`).
+
+### Completed Files (Milestone 7A)
+- **Backend Models, Migrations & Dependencies:** [requirements.txt](file:///home/acacia/projects/ledgerprime/backend/requirements.txt) (`openpyxl==3.1.5`, `et_xmlfile==2.0.0`), [gst_recon.py](file:///home/acacia/projects/ledgerprime/backend/app/models/gst_recon.py), [audit.py](file:///home/acacia/projects/ledgerprime/backend/app/models/audit.py) (`AuditEntityType.GST_PORTAL_SNAPSHOT`), [models/__init__.py](file:///home/acacia/projects/ledgerprime/backend/app/models/__init__.py), [alembic/env.py](file:///home/acacia/projects/ledgerprime/backend/alembic/env.py), [8371fdd8f1ab_m7a_gst_recon_tables.py](file:///home/acacia/projects/ledgerprime/backend/alembic/versions/8371fdd8f1ab_m7a_gst_recon_tables.py).
+- **Backend India GST Reconciliation, GSTR-9/9C & CA Board:** [validators.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/validators.py) (`normalize_gst_invoice_no`), [tax_india/schemas.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/schemas.py), [ytd_recon_service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/ytd_recon_service.py), [gstr9_service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/gstr9_service.py), [tax_india/router.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/router.py).
+- **Backend Reporting, Columnar Pivot & Excel Exporter:** [reporting/__init__.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/__init__.py), [excel_exporter.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/excel_exporter.py), [reporting/schemas.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/schemas.py), [reporting/service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/service.py), [reporting/router.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/router.py), [main.py](file:///home/acacia/projects/ledgerprime/backend/app/main.py).
+- **Backend Tests:** [test_m7a_ytd_gst_and_excel_reporting.py](file:///home/acacia/projects/ledgerprime/backend/tests/test_m7a_ytd_gst_and_excel_reporting.py).
+- **Frontend API, Hooks & Export Config:** [api.ts](file:///home/acacia/projects/ledgerprime/frontend/src/lib/api.ts), [reporting.ts](file:///home/acacia/projects/ledgerprime/frontend/src/api/reporting.ts), [useReporting.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useReporting.ts), [useIndiaTax.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useIndiaTax.ts), [ExportConfigDrawer.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/components/reporting/ExportConfigDrawer.tsx).
+- **Frontend Views & Navigation Wiring:** [ColumnarRegisterView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/reports/ColumnarRegisterView.tsx), [YtdGstReconTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/YtdGstReconTab.tsx), [Gstr9AnnualTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/Gstr9AnnualTab.tsx), [CaComplianceBoardTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/CaComplianceBoardTab.tsx), [ComplianceHubPage.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/ComplianceHubPage.tsx), [ChartOfAccountsView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/ChartOfAccountsView.tsx), [DayBookView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/DayBookView.tsx), [LedgerStatementView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/LedgerStatementView.tsx), [TrialBalanceView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/TrialBalanceView.tsx), [ProfitLossView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/ProfitLossView.tsx), [BalanceSheetView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/accounting/BalanceSheetView.tsx), [InvoiceListPage.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/vouchers/InvoiceListPage.tsx), [AppShell.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/components/layout/AppShell.tsx), [CommandPalette.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/components/ui/CommandPalette.tsx), [useKeymap.ts](file:///home/acacia/projects/ledgerprime/frontend/src/hooks/useKeymap.ts), [App.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/App.tsx).
+
+### Beginner Architecture Summary (Milestone 7A)
+- **Portal Snapshots & 12-Month YTD GST Recon ([gst_recon.py](file:///home/acacia/projects/ledgerprime/backend/app/models/gst_recon.py), [ytd_recon_service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/ytd_recon_service.py), [YtdGstReconTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/YtdGstReconTab.tsx)):** Stores filed GSTR-1, GSTR-3B, Electronic Cash/Credit/Liability balances, and dynamic GSTR-2A supplier invoices per company and month. It compares all 12 Apr–Mar periods side-by-side against live Books invoices, flagging `DRC-01B` risk when GSTR-1 exceeds GSTR-3B, `DRC-01C` risk when claimed 3B ITC exceeds GSTR-2B, late-filing suppliers present in 2A but missing from 2B, and variances between portal cash/credit/liability ledgers and GL accounts.
+- **Auto GSTR-9 / GSTR-9C & Multi-Company CA Board ([gstr9_service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/tax_india/gstr9_service.py), [Gstr9AnnualTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/Gstr9AnnualTab.tsx), [CaComplianceBoardTab.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/tax/CaComplianceBoardTab.tsx)):** Rolls up a full fiscal year of sales, exports, RCM supplies, ITC availed/reversed (Sec 17(5) and purchase debit notes), tax paid via ITC/cash, and Table 17 HSN summaries, then ties GSTR-9 totals 1:1 to live P&L turnover and Books ITC inside GSTR-9C and exports a 3-sheet `.xlsx` audit workbook. The CA Board aggregates GSTR-1 (11th), IMS/2B, GSTR-3B (20th), TDS 281 (7th), and 3-year time-bar alerts across every client entity and switches workspaces with one click.
+- **Tally `F8` Columnar Register & Universal `Ctrl+E` Excel Exporter ([excel_exporter.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/excel_exporter.py), [service.py](file:///home/acacia/projects/ledgerprime/backend/app/modules/reporting/service.py), [ExportConfigDrawer.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/components/reporting/ExportConfigDrawer.tsx), [ColumnarRegisterView.tsx](file:///home/acacia/projects/ledgerprime/frontend/src/features/reports/ColumnarRegisterView.tsx)):** Pivots Sales, Purchase, Credit/Debit Notes, or any single Ledger into horizontal columns (Taxable Value, GST heads, Freight/Discount/Contra ledgers, and Gross Total) so auditors can filter columns live. Pressing `Ctrl+E` (or `Export`) on any report opens `ExportConfigDrawer` to stream either formula-driven `.xlsx` workbooks (`=SUM(...)` footers, Indian `#,##,##0.00` formatting, formula-injection sanitization) or UTF-8 `.csv`, while Chart of Accounts exports a hyperlinked multi-sheet Audit Pack `.xlsx`.
+
+---
+
+## Previous Milestone: Post-M6 Audit Hardening Pass (F2, F3, F4, F5, F8, F9 + Sec 194Q Proviso)
+
+- **Previous Date:** 2026-12-03 00:57 IST
+- **Previous Status:** Post-M6 Audit Hardening Verified Complete (**83/83 Backend Pytest Passed**)
 
 > [!IMPORTANT]
 > **Explicitly Deferred Milestone 8 Launch Blockers (Per Scope Lock):**

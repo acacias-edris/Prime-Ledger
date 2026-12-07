@@ -4,6 +4,7 @@ import type { VoucherType } from '../lib/dummyData'
 export interface UseKeymapOptions {
   onOpenCommandPalette: () => void
   onOpenVoucher: (voucherType: VoucherType) => void
+  onF8Override?: () => boolean
   onOpenEditLog?: () => void
   onEscape: () => void
   onSubmitActiveForm?: () => void
@@ -48,6 +49,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function useKeymap({
   onOpenCommandPalette,
   onOpenVoucher,
+  onF8Override,
   onOpenEditLog,
   onEscape,
   onSubmitActiveForm,
@@ -94,6 +96,10 @@ export function useKeymap({
 
       // 4. Function keys F4–F9 (explicit F-key chord works everywhere; prevents F5 reload)
       if (!event.ctrlKey && !event.metaKey && !event.altKey && key in FUNCTION_KEY_MAP) {
+        if (key === 'F8' && !inEditable && onF8Override && onF8Override()) {
+          event.preventDefault()
+          return
+        }
         event.preventDefault()
         onOpenVoucher(FUNCTION_KEY_MAP[key])
         return
@@ -123,6 +129,7 @@ export function useKeymap({
   }, [
     onOpenCommandPalette,
     onOpenVoucher,
+    onF8Override,
     onOpenEditLog,
     onEscape,
     onSubmitActiveForm,

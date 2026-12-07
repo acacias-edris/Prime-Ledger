@@ -1,14 +1,17 @@
 import { useState } from 'react'
-import { AlertTriangle, Printer, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Download, Printer, RefreshCw } from 'lucide-react'
 import type { StatementLineItemDTO } from '../../lib/api'
 import { absBigInt, fromScaledInt, toScaledInt } from '../../lib/decimal'
 import { formatCurrency, formatDisplayDate } from '../../lib/format'
 import { useProfitLoss } from '../../hooks/useAccounting'
+import { useReportExportShortcut } from '../../hooks/useReporting'
+import { ExportConfigDrawer } from '../../components/reporting/ExportConfigDrawer'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 
 export interface ProfitLossViewProps {
   onOpenLedgerStatement: (ledgerId: number) => void
+  onNotify?: (message: string) => void
 }
 
 function StatementSideTable({
@@ -102,9 +105,12 @@ function StatementSideTable({
   )
 }
 
-export function ProfitLossView({ onOpenLedgerStatement }: ProfitLossViewProps) {
+export function ProfitLossView({ onOpenLedgerStatement, onNotify }: ProfitLossViewProps) {
   const [fromDate, setFromDate] = useState('2026-04-01')
   const [toDate, setToDate] = useState('2027-03-31')
+  const [exportOpen, setExportOpen] = useState(false)
+
+  useReportExportShortcut(true, () => setExportOpen(true))
 
   const plQuery = useProfitLoss({
     from_date: fromDate || undefined,
@@ -154,6 +160,14 @@ export function ProfitLossView({ onOpenLedgerStatement }: ProfitLossViewProps) {
             onChange={(e) => setToDate(e.target.value)}
             className="h-9 rounded-sm border border-border-input bg-surface px-2.5 code-mono text-[13px] text-primary-text"
           />
+          <Button
+            variant="secondary"
+            shortcut="Ctrl+E"
+            leftIcon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
           <Button
             variant="secondary"
             leftIcon={<Printer className="h-4 w-4" strokeWidth={1.75} />}
@@ -307,6 +321,19 @@ export function ProfitLossView({ onOpenLedgerStatement }: ProfitLossViewProps) {
           </Card>
         </>
       ) : null}
+
+      <ExportConfigDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        reportType="PROFIT_LOSS"
+        reportTitle="Trading & Profit & Loss Statement"
+        defaultPreset="CA_AUDIT_DETAILED"
+        context={{
+          from_date: fromDate || null,
+          to_date: toDate || null,
+        }}
+        onSuccess={onNotify}
+      />
     </div>
   )
 }

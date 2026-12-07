@@ -19,6 +19,7 @@ from app.models.automation import (  # noqa: F401
     OcrDocument,
     RecurringTemplate,
 )
+from app.models.gst_recon import GstPortalSnapshot, Gstr2aRecord  # noqa: F401
 
 config = context.config
 settings = get_settings()
